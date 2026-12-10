@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 load_dotenv()
 
-DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./soporte.db")
+DATABASE_URL: str = os.getenv(
+    "DATABASE_URL", "postgresql+psycopg://soporte:soporte@localhost:5432/ecommerce_soporte"
+)
 
 
 def crear_engine(url: str = DATABASE_URL) -> Engine:

@@ -1,7 +1,7 @@
 [project]
-name = "proyecto"
+name = "agente-soporte"
 version = "0.1.0"
-description = "Add your description here"
+description = "Agente autónomo de soporte técnico con FastAPI, SQLAlchemy y tool calling"
 readme = "README.md"
 authors = [
     { name = "jflorez9", email = "js.florezd@uniandes.edu.co" }
@@ -15,14 +15,14 @@ dependencies = [
     "uvicorn[standard]>=0.56.0",
 ]
 
-[project.scripts]
-proyecto = "proyecto:main"
-
-[build-system]
-requires = ["uv_build>=0.13.7,<0.14.0"]
-build-backend = "uv_build"
-
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

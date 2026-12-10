@@ -1,27 +1,33 @@
-# Agente Soporte
+# E-commerce Support Agent
 
-Proyecto de portafolio: agente autónomo en Python que recibe instrucciones en lenguaje natural, consulta una base de datos de soporte técnico y ejecuta acciones (crear, actualizar, cerrar tickets).
+Proyecto de portafolio: agente autónomo en Python para el soporte de una tienda online. Recibe instrucciones en lenguaje natural, consulta la base de datos (clientes, productos, pedidos, tickets, reembolsos) y ejecuta acciones mediante tool calling (crear, actualizar y cerrar tickets, gestionar reembolsos), aplicando reglas de negocio, con log de auditoría y evaluación automática.
+
+Repositorio: https://github.com/jonasflo211/ecommerce-support-agent
 
 ## Stack
 
 - Python 3.12 con uv (usar `uv add` y `uv run`, nunca `pip` directo)
-- FastAPI + Uvicorn, SQLAlchemy 2.0, Pydantic v2, SQLite en desarrollo, pytest
+- FastAPI + Uvicorn, SQLAlchemy 2.0, Pydantic v2, pytest
+- PostgreSQL en desarrollo (`docker compose up -d db`, driver psycopg 3); SQLite en memoria para los tests
+- Configuración por `.env` (ver `.env.example`)
 
 ## Estructura
 
 - `app/main.py`
-- `app/db/`
+- `app/db/` (base, sesión y modelos)
 - `app/routers/`
 - `app/services/`
 - `app/agent/`
 - `tests/`
-- `scripts/seed.py`
+- `scripts/seed.py` (`uv run python -m scripts.seed`)
+- `docker-compose.yml`
 
 ## Reglas
 
 - Tipado en todas las funciones
 - Toda acción del agente se registra en la tabla `acciones_log`
 - Las acciones destructivas requieren confirmación
+- Los montos de dinero se manejan con `Decimal`, nunca con `float`
 - Commits pequeños por funcionalidad
 - Explícame brevemente cada cambio importante
 
@@ -29,7 +35,8 @@ Proyecto de portafolio: agente autónomo en Python que recibe instrucciones en l
 
 - [x] Fase 1: modelos + seed
 - [ ] Fase 2: API CRUD
-- [ ] Fase 3: tools del agente
+- [ ] Fase 3: tools del agente + reglas de negocio
 - [ ] Fase 4: loop del agente con tool calling
 - [ ] Fase 5: logs, confirmaciones, tests
-- [ ] Fase 6: README, demo, Docker
+- [ ] Fase 6: evaluación automática del agente
+- [ ] Fase 7: README, demo, Docker

@@ -15,5 +15,43 @@ services:
       timeout: 3s
       retries: 10
 
+  # API + agente. Chat: docker compose run --rm api python -m app.agent.cli
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://soporte:soporte@db:5432/ecommerce_soporte
+      AGENTE_PROVEEDOR: ${AGENTE_PROVEEDOR:-ollama}
+      AGENTE_MODELO: ${AGENTE_MODELO:-}
+      # Por defecto el servicio ollama de abajo; para un Ollama del host: http://host.docker.internal:11434
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # Opcional (perfil "ollama"): modelo local en un contenedor.
+  #   docker compose --profile ollama up -d
+  #   docker compose exec ollama ollama pull qwen2.5:3b
+  ollama:
+    image: ollama/ollama:0.40.22
+    profiles: ["ollama"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    # Con GPU NVIDIA (requiere NVIDIA Container Toolkit), descomenta:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
 volumes:
   pgdata:
+  ollama:

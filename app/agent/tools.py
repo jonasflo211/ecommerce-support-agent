@@ -53,6 +53,8 @@ class Tool:
     funcion: Callable[[Session, Any], Any]
     # Decide, con la entrada ya validada, si la acción necesita confirmación humana antes de ejecutarse.
     requiere_confirmacion: Callable[[Any], bool] = lambda _entrada: False
+    # False para las consultas: no cambian nada en la base de datos.
+    modifica: bool = True
 
     def definicion(self) -> dict[str, Any]:
         """Definición en el formato de tools de la API de Claude."""
@@ -269,32 +271,32 @@ TOOLS: list[Tool] = [
         "Busca clientes por email exacto o por nombre parcial. Úsala primero cuando el usuario mencione "
         "a un cliente por nombre o email y necesites su ID para cualquier otra tool. Devuelve hasta 10 coincidencias; "
         "si hay varias, pregunta cuál es antes de actuar.",
-        BuscarClienteEntrada, buscar_cliente,
+        BuscarClienteEntrada, buscar_cliente, modifica=False,
     ),
     Tool(
         "consultar_pedido",
         "Devuelve el detalle de un pedido: estado, fechas, guía, productos, reembolsos existentes, monto aún "
         "disponible para reembolsar, fecha límite de reembolso y si hoy todavía es reembolsable. Úsala antes de cancelar o reembolsar un pedido, "
         "y siempre que el usuario pregunte por el estado o contenido de un pedido.",
-        ConsultarPedidoEntrada, consultar_pedido,
+        ConsultarPedidoEntrada, consultar_pedido, modifica=False,
     ),
     Tool(
         "listar_pedidos_cliente",
         "Lista los pedidos de un cliente, opcionalmente filtrados por estado. Úsala cuando el usuario hable "
         "de 'su pedido' o 'el último pedido' sin dar el número.",
-        ListarPedidosClienteEntrada, listar_pedidos_cliente,
+        ListarPedidosClienteEntrada, listar_pedidos_cliente, modifica=False,
     ),
     Tool(
         "consultar_ticket",
         "Devuelve un ticket con todos sus comentarios. Úsala antes de actualizar o cerrar un ticket para "
         "conocer su historial.",
-        ConsultarTicketEntrada, consultar_ticket,
+        ConsultarTicketEntrada, consultar_ticket, modifica=False,
     ),
     Tool(
         "listar_tickets",
         "Lista tickets filtrando por cliente, pedido, estado, prioridad o categoría. Úsala para ver si ya existe "
         "un ticket del caso antes de crear uno nuevo, o cuando pidan un resumen de tickets abiertos o urgentes.",
-        ListarTicketsEntrada, listar_tickets,
+        ListarTicketsEntrada, listar_tickets, modifica=False,
     ),
     Tool(
         "crear_ticket",

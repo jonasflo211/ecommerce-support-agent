@@ -8,6 +8,7 @@ from app.db.models import Cliente, EstadoPedido, ItemPedido, Pedido, Producto, a
 from app.schemas import PedidoActualizar, PedidoCrear
 from app.services import Conflicto, ErrorServicio
 from app.services.comun import aplicar_cambios, obtener_o_404
+from app.services.reglas import validar_transicion_pedido
 
 
 def listar(db: Session, *, cliente_id: int | None = None, estado: EstadoPedido | None = None,
@@ -49,12 +50,26 @@ def crear(db: Session, datos: PedidoCrear) -> Pedido:
 
 
 def actualizar(db: Session, pedido_id: int, datos: PedidoActualizar) -> Pedido:
-    """Actualiza datos y estado. Las reglas de transición entre estados llegan en la Fase 3."""
     pedido = obtener(db, pedido_id)
+    estado_anterior = pedido.estado
+    if datos.estado is not None:
+        validar_transicion_pedido(estado_anterior, datos.estado)
     aplicar_cambios(pedido, datos)
     if datos.estado == EstadoPedido.ENVIADO and pedido.enviado_en is None:
         pedido.enviado_en = ahora()
     if datos.estado == EstadoPedido.ENTREGADO and pedido.entregado_en is None:
         pedido.entregado_en = ahora()
+    if datos.estado == EstadoPedido.CANCELADO and estado_anterior != EstadoPedido.CANCELADO:
+        _devolver_stock(pedido)
     db.commit()
     return pedido
+
+
+def cancelar(db: Session, pedido_id: int) -> Pedido:
+    """Cancela un pedido aún no enviado y devuelve su stock al inventario."""
+    return actualizar(db, pedido_id, PedidoActualizar(estado=EstadoPedido.CANCELADO))
+
+
+def _devolver_stock(pedido: Pedido) -> None:
+    for item in pedido.items:
+        item.producto.stock += item.cantidad

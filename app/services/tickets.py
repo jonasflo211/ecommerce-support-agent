@@ -14,8 +14,9 @@ from app.db.models import (
     ahora,
 )
 from app.schemas import ComentarioCrear, TicketActualizar, TicketCrear
-from app.services import ErrorServicio
+from app.services import ErrorServicio, reembolsos
 from app.services.comun import aplicar_cambios, obtener_o_404
+from app.services.reglas import validar_cierre_ticket
 
 
 def listar(db: Session, *, cliente_id: int | None = None, pedido_id: int | None = None,
@@ -53,6 +54,8 @@ def crear(db: Session, datos: TicketCrear) -> Ticket:
 
 def actualizar(db: Session, ticket_id: int, datos: TicketActualizar) -> Ticket:
     ticket = obtener(db, ticket_id)
+    if datos.estado == EstadoTicket.CERRADO:
+        validar_cierre_ticket(ticket.id, reembolsos.pendientes_de_ticket(db, ticket.id))
     aplicar_cambios(ticket, datos)
     # cerrado_en refleja siempre el estado: se marca al cerrar y se limpia al reabrir.
     if datos.estado == EstadoTicket.CERRADO and ticket.cerrado_en is None:

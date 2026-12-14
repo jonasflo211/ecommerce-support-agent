@@ -17,3 +17,7 @@ class NoEncontrado(ErrorServicio):
 
 class Conflicto(ErrorServicio):
     codigo_http = 409
+
+
+class ReglaNegocio(Conflicto):
+    """La operación es válida en forma pero viola una regla de negocio de la tienda."""

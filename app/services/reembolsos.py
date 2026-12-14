@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -8,6 +9,7 @@ from app.db.models import EstadoReembolso, Pedido, Reembolso, Ticket
 from app.schemas import ReembolsoCrear
 from app.services import Conflicto, ErrorServicio
 from app.services.comun import obtener_o_404
+from app.services.reglas import validar_reembolsable
 
 
 def listar(db: Session, *, pedido_id: int | None = None, estado: EstadoReembolso | None = None,
@@ -24,6 +26,12 @@ def obtener(db: Session, reembolso_id: int) -> Reembolso:
     return obtener_o_404(db, Reembolso, reembolso_id, "Reembolso")
 
 
+def pendientes_de_ticket(db: Session, ticket_id: int) -> int:
+    return db.scalar(
+        select(func.count()).where(Reembolso.ticket_id == ticket_id, Reembolso.estado == EstadoReembolso.SOLICITADO)
+    ) or 0
+
+
 def comprometido(db: Session, pedido_id: int) -> Decimal:
     """Suma de reembolsos no rechazados del pedido (solicitados + aprobados)."""
     suma = db.scalar(
@@ -34,8 +42,9 @@ def comprometido(db: Session, pedido_id: int) -> Decimal:
     return Decimal(suma)
 
 
-def crear(db: Session, datos: ReembolsoCrear) -> Reembolso:
+def crear(db: Session, datos: ReembolsoCrear, hoy: datetime | None = None) -> Reembolso:
     pedido = obtener_o_404(db, Pedido, datos.pedido_id, "Pedido")
+    validar_reembolsable(pedido, hoy)
     if datos.ticket_id is not None:
         ticket = obtener_o_404(db, Ticket, datos.ticket_id, "Ticket")
         if ticket.pedido_id != pedido.id:

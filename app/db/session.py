@@ -5,6 +5,7 @@ from typing import Any
 from dotenv import load_dotenv
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 load_dotenv()
 
@@ -16,9 +17,12 @@ DATABASE_URL: str = os.getenv(
 def crear_engine(url: str = DATABASE_URL) -> Engine:
     """Crea un engine; en SQLite activa las foreign keys (vienen apagadas por defecto)."""
     es_sqlite = url.startswith("sqlite")
+    en_memoria = es_sqlite and ":memory:" in url
     engine = create_engine(
         url,
         connect_args={"check_same_thread": False} if es_sqlite else {},
+        # En memoria cada conexión sería una base distinta: se comparte una sola.
+        poolclass=StaticPool if en_memoria else None,
     )
     if es_sqlite:
 

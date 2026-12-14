@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -192,4 +192,20 @@ class ReembolsoOut(_Out):
     monto: Decimal
     motivo: str
     estado: EstadoReembolso
+    creado_en: datetime
+
+
+# ---------------------------------------------------------------- auditoría
+
+
+class AccionLogOut(_Out):
+    id: int
+    accion: str
+    ticket_id: int | None
+    pedido_id: int | None
+    parametros: dict[str, Any]
+    resultado: str | None
+    exito: bool
+    requirio_confirmacion: bool
+    instruccion_original: str | None
     creado_en: datetime

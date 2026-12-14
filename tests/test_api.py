@@ -156,28 +156,35 @@ def test_filtrar_tickets(client: TestClient) -> None:
 # ---------------------------------------------------------------- reembolsos
 
 
-def test_reembolso_no_supera_el_total_del_pedido(client: TestClient) -> None:
-    ticket = _ticket_con_pedido(client)
-    pedido_id = ticket["pedido_id"]
-    total = Decimal(client.get(f"/pedidos/{pedido_id}").json()["total"])
-    ya = sum(Decimal(r["monto"]) for r in client.get("/reembolsos", params={"pedido_id": pedido_id}).json()
-             if r["estado"] != "rechazado")
-    disponible = total - ya
+def _pedido_entregado(client: TestClient, cantidad: int = 1) -> dict[str, Any]:
+    """Crea un pedido y lo lleva hasta entregado hoy, para no depender de las fechas del seed."""
+    cliente = client.get("/clientes").json()[0]
+    producto = _producto_con_stock(client, cantidad)
+    pedido = client.post("/pedidos", json={"cliente_id": cliente["id"], "direccion_envio": "Calle 1",
+                                           "items": [{"producto_id": producto["id"], "cantidad": cantidad}]}).json()
+    for estado in ("pagado", "enviado", "entregado"):
+        pedido = client.patch(f"/pedidos/{pedido['id']}", json={"estado": estado}).json()
+    return pedido
 
-    r = client.post("/reembolsos", json={"pedido_id": pedido_id, "monto": str(disponible + Decimal("0.01")),
+
+def test_reembolso_no_supera_el_total_del_pedido(client: TestClient) -> None:
+    pedido = _pedido_entregado(client)
+    total = Decimal(pedido["total"])
+
+    r = client.post("/reembolsos", json={"pedido_id": pedido["id"], "monto": str(total + Decimal("0.01")),
                                          "motivo": "X"})
     assert r.status_code == 409
 
-    if disponible > 0:
-        r = client.post("/reembolsos", json={"pedido_id": pedido_id, "ticket_id": ticket["id"],
-                                             "monto": str(disponible), "motivo": "Producto defectuoso"})
-        assert r.status_code == 201
-        assert r.json()["estado"] == "solicitado"
+    r = client.post("/reembolsos", json={"pedido_id": pedido["id"], "monto": str(total), "motivo": "Defectuoso"})
+    assert r.status_code == 201
+    assert r.json()["estado"] == "solicitado"
+    # Ya no queda nada por reembolsar.
+    assert client.post("/reembolsos", json={"pedido_id": pedido["id"], "monto": "0.01",
+                                            "motivo": "X"}).status_code == 409
 
 
 def test_aprobar_reembolso_solo_una_vez(client: TestClient) -> None:
-    pedido = next(p for p in client.get("/pedidos", params={"limite": 200}).json()
-                  if not client.get("/reembolsos", params={"pedido_id": p["id"]}).json())
+    pedido = _pedido_entregado(client)
     reembolso = client.post("/reembolsos", json={"pedido_id": pedido["id"], "monto": "1.00",
                                                  "motivo": "Ajuste"}).json()
 
@@ -186,11 +193,54 @@ def test_aprobar_reembolso_solo_una_vez(client: TestClient) -> None:
 
 
 def test_reembolso_rechazado_libera_el_monto(client: TestClient) -> None:
-    pedido = next(p for p in client.get("/pedidos", params={"limite": 200}).json()
-                  if not client.get("/reembolsos", params={"pedido_id": p["id"]}).json())
+    pedido = _pedido_entregado(client)
     completo = client.post("/reembolsos", json={"pedido_id": pedido["id"], "monto": pedido["total"],
                                                 "motivo": "X"}).json()
     client.post(f"/reembolsos/{completo['id']}/rechazar")
 
     r = client.post("/reembolsos", json={"pedido_id": pedido["id"], "monto": pedido["total"], "motivo": "Y"})
     assert r.status_code == 201
+
+
+# ---------------------------------------------------------------- reglas de negocio vía API
+
+
+def test_transicion_invalida_de_pedido(client: TestClient) -> None:
+    pedido = _pedido_entregado(client)
+    r = client.patch(f"/pedidos/{pedido['id']}", json={"estado": "pendiente_pago"})
+    assert r.status_code == 409
+    assert "no puede pasar" in r.json()["detail"]
+
+
+def test_cancelar_pedido_devuelve_stock(client: TestClient) -> None:
+    cliente = client.get("/clientes").json()[0]
+    producto = _producto_con_stock(client, 3)
+    pedido = client.post("/pedidos", json={"cliente_id": cliente["id"], "direccion_envio": "Calle 1",
+                                           "items": [{"producto_id": producto["id"], "cantidad": 3}]}).json()
+    assert client.patch(f"/pedidos/{pedido['id']}", json={"estado": "cancelado"}).status_code == 200
+    assert client.get(f"/productos/{producto['id']}").json()["stock"] == producto["stock"]
+
+
+def test_no_se_cancela_un_pedido_enviado(client: TestClient) -> None:
+    enviado = client.get("/pedidos", params={"estado": "enviado"}).json()[0]
+    assert client.patch(f"/pedidos/{enviado['id']}", json={"estado": "cancelado"}).status_code == 409
+
+
+def test_no_se_reembolsa_un_pedido_sin_entregar(client: TestClient) -> None:
+    pagado = client.get("/pedidos", params={"estado": "pagado"}).json()[0]
+    r = client.post("/reembolsos", json={"pedido_id": pagado["id"], "monto": "1.00", "motivo": "X"})
+    assert r.status_code == 409
+    assert "entregados" in r.json()["detail"]
+
+
+def test_no_se_cierra_ticket_con_reembolso_pendiente(client: TestClient) -> None:
+    pedido = _pedido_entregado(client)
+    ticket = client.post("/tickets", json={"cliente_id": pedido["cliente_id"], "pedido_id": pedido["id"],
+                                           "asunto": "Llegó roto", "descripcion": "X",
+                                           "categoria": "reembolso"}).json()
+    reembolso = client.post("/reembolsos", json={"pedido_id": pedido["id"], "ticket_id": ticket["id"],
+                                                 "monto": "1.00", "motivo": "Roto"}).json()
+
+    assert client.patch(f"/tickets/{ticket['id']}", json={"estado": "cerrado"}).status_code == 409
+    client.post(f"/reembolsos/{reembolso['id']}/aprobar")
+    assert client.patch(f"/tickets/{ticket['id']}", json={"estado": "cerrado"}).status_code == 200

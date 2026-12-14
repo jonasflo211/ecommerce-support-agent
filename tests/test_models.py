@@ -126,3 +126,17 @@ def test_seed_es_determinista(engine: Engine) -> None:
         return filas
 
     assert resumen() == resumen()
+
+
+def test_poblar_si_vacia_no_borra_datos(engine: Engine) -> None:
+    from scripts.seed import poblar_si_vacia
+
+    assert poblar_si_vacia(engine) is True
+    with Session(engine) as s:
+        s.add(Cliente(nombre="Nuevo", email="nuevo@test.co"))
+        s.commit()
+        total = s.scalar(select(func.count()).select_from(Cliente))
+
+    assert poblar_si_vacia(engine) is False  # ya hay datos: no siembra ni borra
+    with Session(engine) as s:
+        assert s.scalar(select(func.count()).select_from(Cliente)) == total

@@ -56,6 +56,7 @@ def test_definiciones_validas_para_la_api() -> None:
         assert schema["type"] == "object"
         assert schema["additionalProperties"] is False
         assert "title" not in json.dumps(schema)
+        assert "$ref" not in json.dumps(schema)  # autocontenido para modelos locales
 
 
 def test_montos_viajan_como_string() -> None:

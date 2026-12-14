@@ -1,4 +1,7 @@
-"""Loop del agente con un cliente falso: respuestas del modelo guionadas, sin red ni tokens."""
+"""Loop del agente con el proveedor Claude y un cliente HTTP falso: respuestas guionadas, sin red ni tokens.
+
+Verifica tanto el loop (confirmaciones, errores) como que los mensajes salgan en el formato de la API de Claude.
+"""
 
 import copy
 import json
@@ -12,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.agent import agente as modulo_agente
 from app.agent.agente import Agente
+from app.agent.proveedores import MensajeUsuario
+from app.agent.proveedores.claude import ProveedorClaude
 from app.db.models import EstadoPedido, ItemPedido, Pedido, Producto, Ticket
 from scripts.seed import seed
 
@@ -48,7 +53,8 @@ class ClienteFalso:
 
 
 def _agente(db: Session, cliente: ClienteFalso) -> Agente:
-    return Agente(db, cliente=cast(anthropic.Anthropic, cliente))
+    """Agente con el proveedor Claude real, pero con el cliente HTTP falso."""
+    return Agente(db, ProveedorClaude(cliente=cast(anthropic.Anthropic, cliente)))
 
 
 @pytest.fixture
@@ -246,7 +252,7 @@ def test_max_tokens_no_ejecuta_tools_ni_rompe_el_historial(db: Session) -> None:
     assert not r.esperando_confirmacion
     assert "cortó" in r.texto
     # El turno truncado no quedó en el historial: no hay tool_use huérfano.
-    assert all(m["role"] == "user" for m in agente.mensajes)
+    assert all(isinstance(m, MensajeUsuario) for m in agente.historial)
     agente.enviar("sigue")
     assert cliente.requests[1]["messages"][-1]["content"] == "sigue"
 

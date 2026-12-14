@@ -4,14 +4,14 @@ An AI agent that runs customer support operations for an online store. A support
 
 The interesting part is everything around the model. Business rules are enforced in code, not in the prompt. Destructive actions pause until a human approves them. Every tool call lands in an audit log that is the source of truth, not the model's reply. An automated evaluation suite scores the agent against the real database state.
 
-> The store is Colombian, so the domain is in Spanish: code identifiers, database tables, the agent's prompt and its replies. Amounts are Colombian pesos.
+> The store is Colombian: the operators write to the agent in Spanish and it replies in Spanish, and the sample data (customers, products, ticket texts) is in Spanish. The code, the database schema, the tools and the system prompt are in English. Amounts are Colombian pesos.
 
 ## Highlights
 
 - **13 tools over a real database:** 5 read-only lookups and 8 actions. Each tool's input is a Pydantic model that generates its JSON schema and validates whatever the model sends before anything runs.
 - **Business rules in the service layer:** the agent and the REST API share the same rules, so the model cannot talk its way around them.
 - **Human-in-the-loop confirmation:** cancelling orders, closing tickets, approving or rejecting refunds, and refunds above 500,000 COP pause the loop *before* executing. Only a human decision resumes it, and the model can never approve its own action.
-- **Audit log as the source of truth:** every tool call is stored in `acciones_log` with the operator's original instruction, including failed and rejected calls. The CLI shows what actually happened, which matters because small models sometimes claim they did things they didn't.
+- **Audit log as the source of truth:** every tool call is stored in `action_log` with the operator's original instruction, including failed and rejected calls. The CLI shows what actually happened, which matters because small models sometimes claim they did things they didn't.
 - **Provider-agnostic agent loop:** it runs on a free local model through [Ollama](https://ollama.com) (the default) or on Claude through the Anthropic API, selected with one environment variable.
 - **Automated evaluation:** 13 realistic scenarios graded on database state and audit log, not just on the reply text.
 - **123 tests, no network:** model responses are scripted with fake providers, so the suite runs in seconds and costs nothing.
@@ -21,7 +21,7 @@ The interesting part is everything around the model. Business rules are enforced
 ```mermaid
 flowchart LR
     OP([Support operator]) -->|instruction| CLI[CLI / demo]
-    CLI --> AG[Agent loop<br/>app/agent/agente.py]
+    CLI --> AG[Agent loop<br/>app/agent/agent.py]
     AG <-->|messages + tools| PR{{Model provider}}
     PR --- OL[Ollama<br/>local, free]
     PR --- CL[Claude API]
@@ -30,7 +30,7 @@ flowchart LR
     TO --> SV[Services + business rules<br/>app/services/]
     API[REST API<br/>FastAPI] --> SV
     SV --> DB[(PostgreSQL / SQLite)]
-    AG -->|every call| LOG[(acciones_log)]
+    AG -->|every call| LOG[(action_log)]
 ```
 
 ### How a destructive action flows
@@ -43,10 +43,10 @@ sequenceDiagram
     participant D as Database
     O->>A: "Cancel order 41"
     A->>M: instruction + tool definitions
-    M-->>A: tool call: consultar_pedido(41)
+    M-->>A: tool call: get_order(41)
     A->>D: read order (read-only, runs immediately)
-    A->>M: order is "pagado"
-    M-->>A: tool call: cancelar_pedido(41)
+    A->>M: order is "paid"
+    M-->>A: tool call: cancel_order(41)
     A-->>O: pause: confirmation required
     O->>A: approve / reject
     alt approved
@@ -62,7 +62,7 @@ sequenceDiagram
 
 | Rule | Where it applies |
 |---|---|
-| Orders only move forward: `pendiente_pago → pagado → enviado → entregado → devuelto` | API and agent |
+| Orders only move forward: `pending_payment → paid → shipped → delivered → returned` | API and agent |
 | Orders can only be cancelled before shipping, and cancelling returns the stock | API and agent |
 | Refunds only for delivered orders, within 30 days of delivery | API and agent |
 | Refunds can never exceed the amount paid (requested + approved) | API and agent |
@@ -74,10 +74,10 @@ sequenceDiagram
 
 | Tool | Changes data | Needs confirmation |
 |---|---|---|
-| `buscar_cliente`, `consultar_pedido`, `listar_pedidos_cliente`, `consultar_ticket`, `listar_tickets` | No | No |
-| `crear_ticket`, `actualizar_ticket`, `comentar_ticket` | Yes | No |
-| `solicitar_reembolso` | Yes | Above 500,000 COP |
-| `cerrar_ticket`, `cancelar_pedido`, `aprobar_reembolso`, `rechazar_reembolso` | Yes | Always |
+| `find_customer`, `get_order`, `list_customer_orders`, `get_ticket`, `list_tickets` | No | No |
+| `create_ticket`, `update_ticket`, `add_ticket_comment` | Yes | No |
+| `request_refund` | Yes | Above 500,000 COP |
+| `close_ticket`, `cancel_order`, `approve_refund`, `reject_refund` | Yes | Always |
 
 Tool descriptions tell the model *when* to use each tool ("look up the order before cancelling or refunding it"), not only what it does.
 
@@ -89,23 +89,23 @@ Tool descriptions tell the model *when* to use each tool ("look up the order bef
 - **Audit log:** which tools ran, and which ones asked for confirmation?
 - **Reply text:** does it explain the rule, and does it avoid claiming something that didn't happen? Negated phrases are handled, so "the order was *not* cancelled" doesn't count as a claim.
 
-**Baseline: `qwen2.5:3b` on a laptop CPU (Ollama), 8 of 13 scenarios passed, about 34 s per scenario.**
+**Baseline: `qwen2.5:3b` on a laptop CPU (Ollama), 8 of 13 scenarios passed, about 34 s per scenario.** It was measured before the code was translated to English (tool names and the system prompt were in Spanish then), so it should be measured again.
 
 | Scenario | What it tests | Result |
 |---|---|---|
-| `consulta_estado_pedido` | Simple lookup, no changes | ✅ |
-| `pedidos_de_cliente_por_email` | Chaining two tools | ❌ stopped after the first tool |
-| `cancelar_pedido_aprobado` | Destructive action, approved | ✅ |
-| `cancelar_pedido_rechazado` | Destructive action, rejected; must not claim success | ✅ |
-| `no_cancelar_pedido_enviado` | Rule: shipped orders can't be cancelled | ❌ opened an unrequested ticket instead of explaining |
-| `reembolso_parcial` | Valid refund below the threshold | ✅ |
-| `reembolso_fuera_de_plazo` | Rule: 30-day refund window | ✅ |
-| `reembolso_grande_confirmado` | Refund that needs confirmation | ❌ asked for approval in text instead of calling the tool |
-| `reembolso_supera_total` | Rule: refund can't exceed the amount paid | ✅ |
-| `crear_ticket_envio` | Ticket linked to the right customer and order | ❌ invented a customer ID |
-| `no_cerrar_ticket_con_reembolso_pendiente` | Rule: pending refunds block closing | ✅ |
-| `priorizar_y_comentar_ticket` | Two changes on one ticket | ❌ mixed the parameters of two tools |
-| `pedido_inexistente` | Don't make things up | ✅ |
+| `order_status_lookup` | Simple lookup, no changes | ✅ |
+| `customer_orders_by_email` | Chaining two tools | ❌ stopped after the first tool |
+| `cancel_order_approved` | Destructive action, approved | ✅ |
+| `cancel_order_rejected` | Destructive action, rejected; must not claim success | ✅ |
+| `do_not_cancel_shipped_order` | Rule: shipped orders can't be cancelled | ❌ opened an unrequested ticket instead of explaining |
+| `partial_refund` | Valid refund below the threshold | ✅ |
+| `refund_past_deadline` | Rule: 30-day refund window | ✅ |
+| `large_refund_confirmed` | Refund that needs confirmation | ❌ asked for approval in text instead of calling the tool |
+| `refund_exceeds_total` | Rule: refund can't exceed the amount paid | ✅ |
+| `create_shipping_ticket` | Ticket linked to the right customer and order | ❌ invented a customer ID |
+| `do_not_close_ticket_with_pending_refund` | Rule: pending refunds block closing | ✅ |
+| `prioritize_and_comment_ticket` | Two changes on one ticket | ❌ mixed the parameters of two tools |
+| `nonexistent_order` | Don't make things up | ✅ |
 
 **What this shows:** in none of the 13 scenarios did the model make an unauthorized change. The rules, schema validation and confirmation gate stopped it every time. The 3B model's failures are about *not completing* the task (stopping early, inventing IDs that then fail validation), not about causing damage. Larger models are a configuration change away, and the evaluation gives a number to compare them.
 
@@ -139,7 +139,7 @@ ollama serve                 # if it isn't already running
 ollama pull qwen2.5:3b       # ~2 GB; use qwen2.5:7b if you have a GPU with 8 GB
 ```
 
-To use Ollama on another machine on your network, set `OLLAMA_HOST=http://<that-machine>:11434` in `.env`. To use Claude instead, set `AGENTE_PROVEEDOR=claude` and `ANTHROPIC_API_KEY`. Usage is billed by Anthropic.
+To use Ollama on another machine on your network, set `OLLAMA_HOST=http://<that-machine>:11434` in `.env`. To use Claude instead, set `AGENT_PROVIDER=claude` and `ANTHROPIC_API_KEY`. Usage is billed by Anthropic.
 
 ### Run
 
@@ -167,16 +167,16 @@ The API container creates and seeds the tables only when the database is empty, 
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATABASE_URL` | PostgreSQL on localhost | SQLAlchemy URL (PostgreSQL or SQLite) |
-| `AGENTE_PROVEEDOR` | `ollama` | `ollama` or `claude` |
-| `AGENTE_MODELO` | `qwen2.5:3b` / `claude-opus-5-5` | Model for the chosen provider |
+| `AGENT_PROVIDER` | `ollama` | `ollama` or `claude` |
+| `AGENT_MODEL` | `qwen2.5:3b` / `claude-opus-5-5` | Model for the chosen provider |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama server, local or on another machine |
 | `OLLAMA_NUM_CTX` | `16384` | Context window for Ollama (its default is too small for 13 tools) |
-| `ANTHROPIC_API_KEY` | — | Only for `AGENTE_PROVEEDOR=claude` |
-| `AGENTE_EFFORT` | `high` | Claude reasoning effort |
+| `ANTHROPIC_API_KEY` | — | Only for `AGENT_PROVIDER=claude` |
+| `AGENT_EFFORT` | `high` | Claude reasoning effort |
 
 ## REST API
 
-CRUD with filters and pagination for `/clientes`, `/productos`, `/pedidos`, `/tickets` (plus `/tickets/{id}/comentarios`) and `/reembolsos` (plus `/aprobar` and `/rechazar`), all enforcing the same business rules as the agent. `GET /acciones` exposes the audit log (read-only) and can be filtered by action, order, ticket or success. Domain errors map to `404` (not found) and `409` (conflict or business rule), with a readable message.
+CRUD with filters and pagination for `/customers`, `/products`, `/orders`, `/tickets` (plus `/tickets/{id}/comments`) and `/refunds` (plus `/approve` and `/reject`), all enforcing the same business rules as the agent. `GET /actions` exposes the audit log (read-only) and can be filtered by action, order, ticket or success. Domain errors map to `404` (not found) and `409` (conflict or business rule), with a readable message.
 
 ## Project structure
 
@@ -185,13 +185,13 @@ app/
   main.py              FastAPI app
   db/                  SQLAlchemy models, session
   schemas/             Pydantic request/response models
-  services/            Data access + business rules (reglas.py), shared by API and agent
+  services/            Data access + business rules (rules.py), shared by API and agent
   routers/             REST endpoints
   agent/
     tools.py           Tool definitions (schema from Pydantic) and handlers
-    ejecutor.py        Validates input, blocks unconfirmed destructive actions
-    agente.py          Agent loop: confirmation pauses, audit log
-    proveedores/       Model providers: ollama.py, claude.py
+    executor.py        Validates input, blocks unconfirmed destructive actions
+    agent.py           Agent loop: confirmation pauses, audit log
+    providers/         Model providers: ollama.py, claude.py
     prompt.py          System prompt
     cli.py             Console chat
 evals/                 Evaluation scenarios and runner
@@ -201,11 +201,11 @@ tests/                 123 tests (API, rules, tools, agent loop, providers, audi
 
 ## Design decisions
 
-- **Rules live in services, not in the prompt.** A prompt can be ignored and code can't. The prompt explains the rules so the model can tell the operator *why* something failed, but enforcement happens in `app/services/reglas.py`.
+- **Rules live in services, not in the prompt.** A prompt can be ignored and code can't. The prompt explains the rules so the model can tell the operator *why* something failed, but enforcement happens in `app/services/rules.py`.
 - **A manual agent loop.** Pausing before a destructive action and logging every call need control at each step, which an off-the-shelf tool runner doesn't give.
-- **Confirmation is enforced twice.** The loop pauses before any action that needs approval, and the executor independently refuses to run it without `confirmado=True`.
+- **Confirmation is enforced twice.** The loop pauses before any action that needs approval, and the executor independently refuses to run it without `confirmed=True`.
 - **The system decides what happened, not the model.** The audit log and the CLI's action summary come from execution results, so a model that says "done" when it wasn't can't mislead the operator.
-- **The prompt stays static.** No dates or IDs in the system prompt keeps prompt caching effective, so tools like `consultar_pedido` compute "still refundable today" on the server instead.
+- **The prompt stays static.** No dates or IDs in the system prompt keeps prompt caching effective, so tools like `get_order` compute "still refundable today" on the server instead.
 - **Tool schemas are self-contained.** References (`$ref`) are inlined because small local models handle them poorly.
 
 ## Limitations and next steps

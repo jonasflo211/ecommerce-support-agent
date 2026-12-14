@@ -21,6 +21,7 @@ Repositorio: https://github.com/jonasflo211/ecommerce-support-agent
 - `app/services/`
 - `app/agent/`
 - `tests/`
+- `evals/` (casos y runner de evaluación: `uv run python -m evals.runner`; resultados en `evals/resultados/`, ignorados por git)
 - `scripts/seed.py` (`uv run python -m scripts.seed`)
 - Chat con el agente: `uv run python -m app.agent.cli` (con Ollama: `ollama serve` corriendo y el modelo descargado)
 - `docker-compose.yml`
@@ -41,5 +42,5 @@ Repositorio: https://github.com/jonasflo211/ecommerce-support-agent
 - [x] Fase 3: tools del agente + reglas de negocio
 - [x] Fase 4: loop del agente con tool calling
 - [x] Fase 5: logs, confirmaciones, tests
-- [ ] Fase 6: evaluación automática del agente
+- [x] Fase 6: evaluación automática del agente
 - [ ] Fase 7: README, demo, Docker

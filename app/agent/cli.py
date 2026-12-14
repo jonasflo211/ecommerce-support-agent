@@ -1,16 +1,14 @@
 """Chat de consola con el agente: `uv run python -m app.agent.cli`.
 
+El proveedor del modelo se elige en .env (AGENTE_PROVEEDOR=ollama | claude).
 Las acciones que requieren confirmación se muestran y se aprueban o rechazan una por una.
 """
 
 import json
 
-import anthropic
-
 from app.agent.agente import Agente, RespuestaAgente
+from app.agent.proveedores import ErrorProveedor, crear_proveedor
 from app.db.session import SessionLocal
-
-SIN_CREDENCIALES = "Sin credenciales de la API de Claude: corre `ant auth login` o define ANTHROPIC_API_KEY en .env"
 
 
 def _confirmar(respuesta: RespuestaAgente) -> dict[str, bool]:
@@ -23,9 +21,10 @@ def _confirmar(respuesta: RespuestaAgente) -> dict[str, bool]:
 
 
 def main() -> None:
-    print("Agente de soporte. Escribe una instrucción (o 'salir').")
+    proveedor = crear_proveedor()
+    print(f"Agente de soporte ({proveedor.nombre}: {proveedor.modelo}). Escribe una instrucción (o 'salir').")
     with SessionLocal() as db:
-        agente = Agente(db)
+        agente = Agente(db, proveedor)
         while True:
             try:
                 texto = input("\n> ").strip()
@@ -41,23 +40,8 @@ def main() -> None:
                     if respuesta.texto:
                         print(f"\n{respuesta.texto}")
                     respuesta = agente.resolver(_confirmar(respuesta))
-            except anthropic.AuthenticationError:
-                print(SIN_CREDENCIALES)
-                break
-            except TypeError as exc:
-                # El SDK lanza TypeError (no AuthenticationError) cuando no encuentra ninguna credencial.
-                if "authentication" not in str(exc):
-                    raise
-                print(SIN_CREDENCIALES)
-                break
-            except anthropic.RateLimitError:
-                print("Límite de uso de la API alcanzado; espera un momento y reintenta.")
-                continue
-            except anthropic.APIConnectionError:
-                print("No hay conexión con la API de Claude.")
-                continue
-            except anthropic.APIStatusError as exc:
-                print(f"Error de la API ({exc.status_code}): {exc.message}")
+            except ErrorProveedor as exc:
+                print(f"\n❌ {exc}")
                 continue
             print(f"\n{respuesta.texto}")
 

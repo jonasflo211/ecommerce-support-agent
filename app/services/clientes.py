@@ -15,13 +15,15 @@ def _email_libre(db: Session, email: str, excepto_id: int | None = None) -> None
         raise Conflicto(f"Ya existe un cliente con el email {email}")
 
 
-def listar(db: Session, *, email: str | None = None, ciudad: str | None = None,
+def listar(db: Session, *, email: str | None = None, ciudad: str | None = None, nombre: str | None = None,
            limite: int = 50, offset: int = 0) -> Sequence[Cliente]:
     q = select(Cliente).order_by(Cliente.id).limit(limite).offset(offset)
     if email:
         q = q.where(Cliente.email == email)
     if ciudad:
         q = q.where(Cliente.ciudad == ciudad)
+    if nombre:
+        q = q.where(Cliente.nombre.ilike(f"%{nombre}%"))
     return db.scalars(q).all()
 
 

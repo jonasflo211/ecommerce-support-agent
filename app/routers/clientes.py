@@ -11,9 +11,9 @@ router = APIRouter(prefix="/clientes", tags=["clientes"])
 
 
 @router.get("", response_model=list[ClienteOut])
-def listar(db: DB, email: str | None = None, ciudad: str | None = None,
+def listar(db: DB, email: str | None = None, ciudad: str | None = None, nombre: str | None = None,
            limite: Limite = 50, offset: Offset = 0) -> Sequence[Cliente]:
-    return clientes.listar(db, email=email, ciudad=ciudad, limite=limite, offset=offset)
+    return clientes.listar(db, email=email, ciudad=ciudad, nombre=nombre, limite=limite, offset=offset)
 
 
 @router.get("/{cliente_id}", response_model=ClienteOut)

@@ -1,9 +1,12 @@
 """Pobla la base de datos con datos de ejemplo reproducibles de una tienda online.
 
-Uso: uv run python -m scripts.seed
+Uso:
+    uv run python -m scripts.seed              # borra todo y vuelve a sembrar
+    uv run python -m scripts.seed --si-vacia   # solo siembra si la base está vacía (no borra nada)
 """
 
 import random
+import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -214,6 +217,26 @@ def reiniciar_y_poblar(engine: Engine = engine_default) -> None:
     Base.metadata.create_all(engine)
     with Session(engine) as session:
         seed(session)
+    _reportar(engine)
+
+
+def poblar_si_vacia(engine: Engine = engine_default) -> bool:
+    """Crea las tablas que falten y carga los datos solo si no hay clientes. No borra nada.
+
+    Pensado para el arranque del contenedor: reiniciarlo no pierde los datos. Devuelve True si sembró.
+    """
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        if session.scalar(select(func.count()).select_from(Cliente)):
+            print("La base ya tiene datos: no se siembra.")
+            return False
+        seed(session)
+    _reportar(engine)
+    return True
+
+
+def _reportar(engine: Engine) -> None:
+    with Session(engine) as session:
         conteos = {
             modelo.__tablename__: session.scalar(select(func.count()).select_from(modelo))
             for modelo in (Cliente, Producto, Pedido, Ticket, Reembolso)
@@ -222,4 +245,7 @@ def reiniciar_y_poblar(engine: Engine = engine_default) -> None:
 
 
 if __name__ == "__main__":
-    reiniciar_y_poblar()
+    if "--si-vacia" in sys.argv[1:]:
+        poblar_si_vacia()
+    else:
+        reiniciar_y_poblar()

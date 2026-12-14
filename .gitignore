@@ -6,3 +6,6 @@ __pycache__/
 
 # Resultados de evaluaciones del agente
 evals/results/
+
+# Notas locales de Claude Code (pendientes y datos de mis equipos)
+CLAUDE.local.md

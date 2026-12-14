@@ -6,14 +6,14 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.base import Base
-from app.db.session import crear_engine, get_db
+from app.db.session import create_db_engine, get_db
 from app.main import app
 from scripts.seed import seed
 
 
 @pytest.fixture
 def engine() -> Iterator[Engine]:
-    eng = crear_engine("sqlite:///:memory:")
+    eng = create_db_engine("sqlite:///:memory:")
     Base.metadata.create_all(eng)
     yield eng
     eng.dispose()
@@ -27,13 +27,13 @@ def session(engine: Engine) -> Iterator[Session]:
 
 @pytest.fixture
 def client(engine: Engine) -> Iterator[TestClient]:
-    """Cliente HTTP contra la app, con la base en memoria poblada por el seed."""
-    fabrica = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-    with fabrica() as s:
+    """HTTP client against the app, with the in-memory database filled by the seed."""
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with factory() as s:
         seed(s)
 
     def _get_db() -> Iterator[Session]:
-        with fabrica() as db:
+        with factory() as db:
             yield db
 
     app.dependency_overrides[get_db] = _get_db

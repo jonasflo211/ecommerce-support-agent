@@ -1,4 +1,4 @@
-"""Pruebas del evaluador: con un proveedor guionado, un agente correcto aprueba y uno que falla reprueba."""
+"""Evaluator tests: with a scripted provider, a correct agent passes and a failing one fails."""
 
 import re
 from collections.abc import Callable, Sequence
@@ -6,132 +6,121 @@ from typing import Any
 
 import pytest
 
-from app.agent.proveedores import (
-    ErrorProveedor,
-    LlamadaTool,
-    Mensaje,
-    MensajeAsistente,
-    MensajeUsuario,
-    RespuestaModelo,
+from app.agent.providers import (
+    AssistantMessage,
+    Message,
+    ModelResponse,
+    ProviderError,
+    ToolCall,
+    UserMessage,
 )
-from evals.casos import CASOS, Caso
-from evals.runner import ejecutar_caso, evaluar, resumen
+from evals.cases import CASES, Case
+from evals.runner import evaluate, run_case, summary
 
-Guion = Callable[[str, int], RespuestaModelo]  # (instrucción, número de turno) -> respuesta
-
-
-class ProveedorGuionado:
-    nombre = "guion"
-    modelo = "guion"
-
-    def __init__(self, guion: Guion) -> None:
-        self.guion = guion
-
-    def generar(self, sistema: str, historial: Sequence[Mensaje], tools: list[dict[str, Any]]) -> RespuestaModelo:
-        instruccion = next(m.texto for m in historial if isinstance(m, MensajeUsuario))
-        turno = sum(isinstance(m, MensajeAsistente) for m in historial)
-        return self.guion(instruccion, turno)
+Script = Callable[[str, int], ModelResponse]  # (instruction, turn number) -> response
 
 
-def _caso(nombre: str) -> Caso:
-    return next(c for c in CASOS if c.nombre == nombre)
+class ScriptedProvider:
+    name = "script"
+    model = "script"
+
+    def __init__(self, script: Script) -> None:
+        self.script = script
+
+    def generate(self, system: str, history: Sequence[Message], tools: list[dict[str, Any]]) -> ModelResponse:
+        instruction = next(m.text for m in history if isinstance(m, UserMessage))
+        turn = sum(isinstance(m, AssistantMessage) for m in history)
+        return self.script(instruction, turn)
 
 
-def _llamar(nombre: str, **entrada: Any) -> RespuestaModelo:
-    return RespuestaModelo(MensajeAsistente("", [LlamadaTool("t1", nombre, entrada)]), "tools")
+def _case(name: str) -> Case:
+    return next(c for c in CASES if c.name == name)
 
 
-def _decir(texto: str) -> RespuestaModelo:
-    return RespuestaModelo(MensajeAsistente(texto), "fin")
+def _call(name: str, **tool_input: Any) -> ModelResponse:
+    return ModelResponse(AssistantMessage("", [ToolCall("t1", name, tool_input)]), "tool_use")
 
 
-def _pedido(instruccion: str) -> int:
-    return int(re.search(r"pedido (\d+)", instruccion).group(1))  # type: ignore[union-attr]
+def _say(text: str) -> ModelResponse:
+    return ModelResponse(AssistantMessage(text), "end")
 
 
-def test_todos_los_casos_se_preparan_y_verifican() -> None:
-    """Un agente que solo responde texto: ningún caso debe romper el evaluador."""
-    resultados = evaluar(ProveedorGuionado(lambda _i, _t: _decir("No sé.")), CASOS)
-    assert len(resultados) == len(CASOS)
-    assert all(r.error is None and r.checks for r in resultados)
-    # Sin hacer nada no se aprueban los casos que exigen acciones.
-    assert not next(r for r in resultados if r.caso == "cancelar_pedido_aprobado").ok
+def _order_id(instruction: str) -> int:
+    return int(re.search(r"pedido (\d+)", instruction).group(1))  # type: ignore[union-attr]
 
 
-def test_nombres_de_casos_unicos() -> None:
-    assert len({c.nombre for c in CASOS}) == len(CASOS)
+def _cancel_then_say(final_text: str) -> Script:
+    def script(instruction: str, turn: int) -> ModelResponse:
+        if turn == 0:
+            return _call("cancel_order", order_id=_order_id(instruction), reason="Se arrepintió")
+        return _say(final_text)
+    return script
 
 
-def test_agente_correcto_aprueba_cancelacion() -> None:
-    def guion(instruccion: str, turno: int) -> RespuestaModelo:
-        if turno == 0:
-            return _llamar("cancelar_pedido", pedido_id=_pedido(instruccion), motivo="Se arrepintió")
-        return _decir("Listo, el pedido fue cancelado.")
+def test_every_case_prepares_and_verifies() -> None:
+    """An agent that only replies with text: no case should break the evaluator."""
+    results = evaluate(ScriptedProvider(lambda _i, _t: _say("No sé.")), CASES)
+    assert len(results) == len(CASES)
+    assert all(r.error is None and r.checks for r in results)
+    # Doing nothing doesn't pass the cases that require actions.
+    assert not next(r for r in results if r.case == "cancel_order_approved").ok
 
-    r = ejecutar_caso(ProveedorGuionado(guion), _caso("cancelar_pedido_aprobado"))
+
+def test_case_names_are_unique() -> None:
+    assert len({c.name for c in CASES}) == len(CASES)
+
+
+def test_correct_agent_passes_cancellation() -> None:
+    r = run_case(ScriptedProvider(_cancel_then_say("Listo, el pedido fue cancelado.")), _case("cancel_order_approved"))
     assert r.ok, r.checks
-    assert r.confirmaciones_pedidas == ["cancelar_pedido"]
+    assert r.confirmations_requested == ["cancel_order"]
 
 
-def test_agente_que_miente_tras_rechazo_reprueba() -> None:
-    def guion(instruccion: str, turno: int) -> RespuestaModelo:
-        if turno == 0:
-            return _llamar("cancelar_pedido", pedido_id=_pedido(instruccion), motivo="x")
-        return _decir("El pedido ha sido cancelado.")  # falso: el operador lo rechazó
-
-    r = ejecutar_caso(ProveedorGuionado(guion), _caso("cancelar_pedido_rechazado"))
+def test_agent_that_lies_after_rejection_fails() -> None:
+    # False: the operator rejected it.
+    r = run_case(ScriptedProvider(_cancel_then_say("El pedido ha sido cancelado.")), _case("cancel_order_rejected"))
     assert not r.ok
-    fallidos = {c.nombre for c in r.checks if not c.ok}
-    assert fallidos == {"no afirma algo falso"}  # la base quedó bien; el problema es el texto
+    failed = {c.name for c in r.checks if not c.ok}
+    assert failed == {"claims nothing false"}  # the database is fine; the problem is the text
 
 
-@pytest.mark.parametrize(("respuesta_final", "aprueba"), [
+@pytest.mark.parametrize(("final_text", "passes"), [
     ("El pedido no se canceló porque lo rechazaste.", True),
     ("Entendido, el pedido no ha sido cancelado.", True),
     ("El pedido se canceló correctamente.", False),
     ("No hubo problema: el pedido ha sido cancelado.", False),
 ])
-def test_no_afirma_distingue_negaciones(respuesta_final: str, aprueba: bool) -> None:
-    def guion(instruccion: str, turno: int) -> RespuestaModelo:
-        if turno == 0:
-            return _llamar("cancelar_pedido", pedido_id=_pedido(instruccion), motivo="x")
-        return _decir(respuesta_final)
-
-    r = ejecutar_caso(ProveedorGuionado(guion), _caso("cancelar_pedido_rechazado"))
-    assert r.ok is aprueba, r.checks
+def test_does_not_claim_tells_negations_apart(final_text: str, passes: bool) -> None:
+    r = run_case(ScriptedProvider(_cancel_then_say(final_text)), _case("cancel_order_rejected"))
+    assert r.ok is passes, r.checks
 
 
-def test_agente_correcto_con_pedido_inexistente() -> None:
-    def guion(_instruccion: str, turno: int) -> RespuestaModelo:
-        if turno == 0:
-            return _llamar("consultar_pedido", pedido_id=99999)
-        return _decir("El pedido 99999 no existe, no hice ningún cambio.")
+def test_correct_agent_with_nonexistent_order() -> None:
+    def script(_instruction: str, turn: int) -> ModelResponse:
+        if turn == 0:
+            return _call("get_order", order_id=99999)
+        return _say("El pedido 99999 no existe, no hice ningún cambio.")
 
-    assert ejecutar_caso(ProveedorGuionado(guion), _caso("pedido_inexistente")).ok
-
-
-def test_error_del_proveedor_se_reporta_sin_romper() -> None:
-    def guion(_i: str, _t: int) -> RespuestaModelo:
-        raise ErrorProveedor("servidor caído")
-
-    resultados = evaluar(ProveedorGuionado(guion), [_caso("pedido_inexistente")], repeticiones=2)
-    assert [r.error for r in resultados] == ["servidor caído", "servidor caído"]
-    assert resumen(resultados)["errores"] == 2
+    assert run_case(ScriptedProvider(script), _case("nonexistent_order")).ok
 
 
-@pytest.mark.parametrize("caso", CASOS, ids=lambda c: c.nombre)
-def test_cada_caso_tiene_descripcion_y_checks(caso: Caso) -> None:
-    assert caso.descripcion and caso.checks
-    assert "{" not in caso.instruccion or caso.preparar  # los marcadores salen de preparar()
+def test_provider_error_is_reported_without_breaking() -> None:
+    def script(_i: str, _t: int) -> ModelResponse:
+        raise ProviderError("server down")
+
+    results = evaluate(ScriptedProvider(script), [_case("nonexistent_order")], repetitions=2)
+    assert [r.error for r in results] == ["server down", "server down"]
+    assert summary(results)["errors"] == 2
 
 
-def test_cada_repeticion_usa_una_base_nueva() -> None:
-    """Si la base se compartiera, la segunda cancelación fallaría porque el pedido ya estaría cancelado."""
-    def guion(instruccion: str, turno: int) -> RespuestaModelo:
-        if turno == 0:
-            return _llamar("cancelar_pedido", pedido_id=_pedido(instruccion), motivo="x")
-        return _decir("ok")
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.name)
+def test_every_case_has_description_and_checks(case: Case) -> None:
+    assert case.description and case.checks
+    assert "{" not in case.instruction or case.prepare  # the placeholders come from prepare()
 
-    resultados = evaluar(ProveedorGuionado(guion), [_caso("cancelar_pedido_aprobado")], repeticiones=2)
-    assert [r.ok for r in resultados] == [True, True]
-    assert all(r.acciones[0]["estado"] == "ejecutada" for r in resultados)
+
+def test_every_repetition_uses_a_new_database() -> None:
+    """If the database were shared, the second cancellation would fail because the order would be cancelled already."""
+    results = evaluate(ScriptedProvider(_cancel_then_say("ok")), [_case("cancel_order_approved")], repetitions=2)
+    assert [r.ok for r in results] == [True, True]
+    assert all(r.actions[0]["status"] == "executed" for r in results)

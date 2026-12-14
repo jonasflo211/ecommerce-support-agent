@@ -1,9 +1,10 @@
-"""Demo del agente: una historia corta de soporte con confirmaciones y el log de auditoría al final.
+"""Agent demo: a short support story with confirmations and the audit log at the end.
 
     uv run python -m scripts.demo
 
-Usa el proveedor de .env (Ollama por defecto) y una base SQLite en memoria: no toca tus datos.
-El "operador" aprueba la cancelación y rechaza el reembolso grande, para mostrar los dos caminos.
+Uses the provider from .env (Ollama by default) and an in-memory SQLite database: it doesn't touch your data.
+The "operator" approves the cancellation and rejects the large refund, to show both paths.
+The operator's lines are in Spanish, like the store's operators.
 """
 
 import json
@@ -12,60 +13,60 @@ import time
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agent.agente import Agente, RespuestaAgente
-from app.agent.cli import _resumen_acciones
-from app.agent.proveedores import ErrorProveedor, crear_proveedor
+from app.agent.agent import Agent, AgentResponse
+from app.agent.cli import _action_summary
+from app.agent.providers import ProviderError, create_provider
 from app.db.base import Base
-from app.db.models import AccionLog, EstadoPedido, Pedido
-from app.db.session import crear_engine
-from evals.casos import crear_pedido
+from app.db.models import ActionLog, Order, OrderStatus
+from app.db.session import create_db_engine
+from evals.cases import create_order
 from scripts.seed import seed
 
-GRIS, NEGRITA, FIN = "\033[90m", "\033[1m", "\033[0m"
+GRAY, BOLD, RESET = "\033[90m", "\033[1m", "\033[0m"
 
 
-def _paso(agente: Agente, instruccion: str, aprobar: bool) -> None:
-    print(f"\n{NEGRITA}👤 Operador:{FIN} {instruccion}")
-    inicio = time.perf_counter()
-    r: RespuestaAgente = agente.enviar(instruccion)
-    while r.esperando_confirmacion:
-        for p in r.pendientes:
-            print(f"\n⚠️  El agente pide confirmación para {NEGRITA}{p.nombre}{FIN} "
-                  f"{json.dumps(p.entrada, ensure_ascii=False)}")
-            print(f"{NEGRITA}👤 Operador:{FIN} {'Sí, adelante.' if aprobar else 'No, no lo apruebo.'}")
-        r = agente.resolver({p.tool_use_id: aprobar for p in r.pendientes})
-    print(f"\n{NEGRITA}🤖 Agente:{FIN} {r.texto}")
-    if resumen := _resumen_acciones(r):
-        print(f"\n{resumen}")
-    print(f"{GRIS}({time.perf_counter() - inicio:.0f} s){FIN}")
+def _step(agent: Agent, instruction: str, approve: bool) -> None:
+    print(f"\n{BOLD}👤 Operador:{RESET} {instruction}")
+    start = time.perf_counter()
+    r: AgentResponse = agent.send(instruction)
+    while r.awaiting_confirmation:
+        for p in r.pending:
+            print(f"\n⚠️  El agente pide confirmación para {BOLD}{p.name}{RESET} "
+                  f"{json.dumps(p.input, ensure_ascii=False)}")
+            print(f"{BOLD}👤 Operador:{RESET} {'Sí, adelante.' if approve else 'No, no lo apruebo.'}")
+        r = agent.resolve({p.tool_use_id: approve for p in r.pending})
+    print(f"\n{BOLD}🤖 Agente:{RESET} {r.text}")
+    if summary := _action_summary(r):
+        print(f"\n{summary}")
+    print(f"{GRAY}({time.perf_counter() - start:.0f} s){RESET}")
 
 
 def main() -> None:
-    proveedor = crear_proveedor()
-    engine = crear_engine("sqlite:///:memory:")
+    provider = create_provider()
+    engine = create_db_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     with Session(engine, expire_on_commit=False) as db:
         seed(db)
-        enviado = db.scalars(select(Pedido).where(Pedido.estado == EstadoPedido.ENVIADO)).first()
-        assert enviado is not None
-        pagado = crear_pedido(db, EstadoPedido.PAGADO)
-        entregado = crear_pedido(db, EstadoPedido.ENTREGADO, total="900000.00")
+        shipped = db.scalars(select(Order).where(Order.status == OrderStatus.SHIPPED)).first()
+        assert shipped is not None
+        paid = create_order(db, OrderStatus.PAID)
+        delivered = create_order(db, OrderStatus.DELIVERED, total="900000.00")
 
-        print(f"{NEGRITA}Demo del agente de soporte{FIN} — modelo {proveedor.nombre}:{proveedor.modelo}")
-        agente = Agente(db, proveedor)
+        print(f"{BOLD}Support agent demo{RESET} — model {provider.name}:{provider.model}")
+        agent = Agent(db, provider)
         try:
-            _paso(agente, f"¿En qué estado está el pedido {enviado.id} y con qué transportadora va?", aprobar=True)
-            _paso(agente, f"El cliente del pedido {pagado.id} se arrepintió de la compra. Cancélalo.", aprobar=True)
-            _paso(agente, f"Reembolsa 600000 pesos del pedido {entregado.id}, un producto nunca llegó.", aprobar=False)
-        except ErrorProveedor as exc:
+            _step(agent, f"¿En qué estado está el pedido {shipped.id} y con qué transportadora va?", approve=True)
+            _step(agent, f"El cliente del pedido {paid.id} se arrepintió de la compra. Cancélalo.", approve=True)
+            _step(agent, f"Reembolsa 600000 pesos del pedido {delivered.id}, un producto nunca llegó.", approve=False)
+        except ProviderError as exc:
             print(f"\n❌ {exc}")
             return
 
-        print(f"\n{NEGRITA}📋 Log de auditoría (acciones_log){FIN}")
-        for log in db.scalars(select(AccionLog).order_by(AccionLog.id)):
-            estado = "✅" if log.exito else "❌"
-            confirmacion = " · con confirmación" if log.requirio_confirmacion else ""
-            print(f"  {estado} {log.accion} {json.dumps(log.parametros, ensure_ascii=False)}{confirmacion}")
+        print(f"\n{BOLD}📋 Audit log (action_log){RESET}")
+        for log in db.scalars(select(ActionLog).order_by(ActionLog.id)):
+            status = "✅" if log.success else "❌"
+            confirmation = " · confirmed by the operator" if log.required_confirmation else ""
+            print(f"  {status} {log.action} {json.dumps(log.parameters, ensure_ascii=False)}{confirmation}")
     engine.dispose()
 
 

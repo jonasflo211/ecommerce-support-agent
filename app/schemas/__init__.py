@@ -1,4 +1,4 @@
-"""Schemas Pydantic de la API: entrada (Crear/Actualizar) y salida (Out)."""
+"""API Pydantic schemas: input (Create/Update) and output (Out)."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -7,205 +7,205 @@ from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.db.models import (
-    CategoriaTicket,
-    EstadoPedido,
-    EstadoReembolso,
-    EstadoTicket,
-    PrioridadTicket,
+    OrderStatus,
+    RefundStatus,
+    TicketCategory,
+    TicketPriority,
+    TicketStatus,
 )
 
-# Dinero: Decimal con 2 decimales, nunca float. En JSON sale como string ("129900.00").
-Monto = Annotated[Decimal, Field(max_digits=12, decimal_places=2)]
+# Money: Decimal with 2 decimal places, never float. In JSON it is a string ("129900.00").
+Amount = Annotated[Decimal, Field(max_digits=12, decimal_places=2)]
 
 
 class _Out(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# ---------------------------------------------------------------- clientes
+# ---------------------------------------------------------------- customers
 
 
-class ClienteCrear(BaseModel):
-    nombre: str = Field(min_length=1, max_length=120)
+class CustomerCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
     email: EmailStr
-    telefono: str | None = Field(default=None, max_length=30)
-    ciudad: str | None = Field(default=None, max_length=80)
+    phone: str | None = Field(default=None, max_length=30)
+    city: str | None = Field(default=None, max_length=80)
 
 
-class ClienteActualizar(BaseModel):
-    nombre: str | None = Field(default=None, min_length=1, max_length=120)
+class CustomerUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
     email: EmailStr | None = None
-    telefono: str | None = Field(default=None, max_length=30)
-    ciudad: str | None = Field(default=None, max_length=80)
+    phone: str | None = Field(default=None, max_length=30)
+    city: str | None = Field(default=None, max_length=80)
 
 
-class ClienteOut(_Out):
+class CustomerOut(_Out):
     id: int
-    nombre: str
+    name: str
     email: str
-    telefono: str | None
-    ciudad: str | None
-    creado_en: datetime
+    phone: str | None
+    city: str | None
+    created_at: datetime
 
 
-# ---------------------------------------------------------------- productos
+# ---------------------------------------------------------------- products
 
 
-class ProductoCrear(BaseModel):
+class ProductCreate(BaseModel):
     sku: str = Field(min_length=1, max_length=40)
-    nombre: str = Field(min_length=1, max_length=200)
-    categoria: str = Field(min_length=1, max_length=60)
-    precio: Monto = Field(ge=0)
+    name: str = Field(min_length=1, max_length=200)
+    category: str = Field(min_length=1, max_length=60)
+    price: Amount = Field(ge=0)
     stock: int = Field(default=0, ge=0)
 
 
-class ProductoActualizar(BaseModel):
-    nombre: str | None = Field(default=None, min_length=1, max_length=200)
-    categoria: str | None = Field(default=None, min_length=1, max_length=60)
-    precio: Monto | None = Field(default=None, ge=0)
+class ProductUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    category: str | None = Field(default=None, min_length=1, max_length=60)
+    price: Amount | None = Field(default=None, ge=0)
     stock: int | None = Field(default=None, ge=0)
-    activo: bool | None = None
+    active: bool | None = None
 
 
-class ProductoOut(_Out):
+class ProductOut(_Out):
     id: int
     sku: str
-    nombre: str
-    categoria: str
-    precio: Decimal
+    name: str
+    category: str
+    price: Decimal
     stock: int
-    activo: bool
+    active: bool
 
 
-# ---------------------------------------------------------------- pedidos
+# ---------------------------------------------------------------- orders
 
 
-class ItemCrear(BaseModel):
-    producto_id: int
-    cantidad: int = Field(gt=0)
+class OrderItemCreate(BaseModel):
+    product_id: int
+    quantity: int = Field(gt=0)
 
 
-class PedidoCrear(BaseModel):
-    cliente_id: int
-    direccion_envio: str = Field(min_length=1, max_length=250)
-    items: list[ItemCrear] = Field(min_length=1)
+class OrderCreate(BaseModel):
+    customer_id: int
+    shipping_address: str = Field(min_length=1, max_length=250)
+    items: list[OrderItemCreate] = Field(min_length=1)
 
 
-class PedidoActualizar(BaseModel):
-    estado: EstadoPedido | None = None
-    direccion_envio: str | None = Field(default=None, min_length=1, max_length=250)
-    transportadora: str | None = Field(default=None, max_length=60)
-    numero_guia: str | None = Field(default=None, max_length=60)
+class OrderUpdate(BaseModel):
+    status: OrderStatus | None = None
+    shipping_address: str | None = Field(default=None, min_length=1, max_length=250)
+    carrier: str | None = Field(default=None, max_length=60)
+    tracking_number: str | None = Field(default=None, max_length=60)
 
 
-class ItemOut(_Out):
+class OrderItemOut(_Out):
     id: int
-    producto_id: int
-    cantidad: int
-    precio_unitario: Decimal
+    product_id: int
+    quantity: int
+    unit_price: Decimal
     subtotal: Decimal
 
 
-class PedidoOut(_Out):
+class OrderOut(_Out):
     id: int
-    cliente_id: int
-    estado: EstadoPedido
+    customer_id: int
+    status: OrderStatus
     total: Decimal
-    direccion_envio: str
-    transportadora: str | None
-    numero_guia: str | None
-    creado_en: datetime
-    enviado_en: datetime | None
-    entregado_en: datetime | None
+    shipping_address: str
+    carrier: str | None
+    tracking_number: str | None
+    created_at: datetime
+    shipped_at: datetime | None
+    delivered_at: datetime | None
 
 
-class PedidoDetalleOut(PedidoOut):
-    items: list[ItemOut]
+class OrderDetailOut(OrderOut):
+    items: list[OrderItemOut]
 
 
 # ---------------------------------------------------------------- tickets
 
 
-class TicketCrear(BaseModel):
-    cliente_id: int
-    pedido_id: int | None = None
-    asunto: str = Field(min_length=1, max_length=200)
-    descripcion: str = Field(min_length=1)
-    categoria: CategoriaTicket
-    prioridad: PrioridadTicket = PrioridadTicket.MEDIA
+class TicketCreate(BaseModel):
+    customer_id: int
+    order_id: int | None = None
+    subject: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1)
+    category: TicketCategory
+    priority: TicketPriority = TicketPriority.MEDIUM
 
 
-class TicketActualizar(BaseModel):
-    asunto: str | None = Field(default=None, min_length=1, max_length=200)
-    estado: EstadoTicket | None = None
-    prioridad: PrioridadTicket | None = None
-    categoria: CategoriaTicket | None = None
-    asignado_a: str | None = Field(default=None, max_length=120)
+class TicketUpdate(BaseModel):
+    subject: str | None = Field(default=None, min_length=1, max_length=200)
+    status: TicketStatus | None = None
+    priority: TicketPriority | None = None
+    category: TicketCategory | None = None
+    assigned_to: str | None = Field(default=None, max_length=120)
 
 
-class ComentarioCrear(BaseModel):
-    autor: str = Field(min_length=1, max_length=120)
-    contenido: str = Field(min_length=1)
+class CommentCreate(BaseModel):
+    author: str = Field(min_length=1, max_length=120)
+    content: str = Field(min_length=1)
 
 
-class ComentarioOut(_Out):
+class CommentOut(_Out):
     id: int
     ticket_id: int
-    autor: str
-    contenido: str
-    creado_en: datetime
+    author: str
+    content: str
+    created_at: datetime
 
 
 class TicketOut(_Out):
     id: int
-    cliente_id: int
-    pedido_id: int | None
-    asunto: str
-    descripcion: str
-    categoria: CategoriaTicket
-    estado: EstadoTicket
-    prioridad: PrioridadTicket
-    asignado_a: str | None
-    creado_en: datetime
-    actualizado_en: datetime
-    cerrado_en: datetime | None
+    customer_id: int
+    order_id: int | None
+    subject: str
+    description: str
+    category: TicketCategory
+    status: TicketStatus
+    priority: TicketPriority
+    assigned_to: str | None
+    created_at: datetime
+    updated_at: datetime
+    closed_at: datetime | None
 
 
-class TicketDetalleOut(TicketOut):
-    comentarios: list[ComentarioOut]
+class TicketDetailOut(TicketOut):
+    comments: list[CommentOut]
 
 
-# ---------------------------------------------------------------- reembolsos
+# ---------------------------------------------------------------- refunds
 
 
-class ReembolsoCrear(BaseModel):
-    pedido_id: int
+class RefundCreate(BaseModel):
+    order_id: int
     ticket_id: int | None = None
-    monto: Monto = Field(gt=0)
-    motivo: str = Field(min_length=1)
+    amount: Amount = Field(gt=0)
+    reason: str = Field(min_length=1)
 
 
-class ReembolsoOut(_Out):
+class RefundOut(_Out):
     id: int
-    pedido_id: int
+    order_id: int
     ticket_id: int | None
-    monto: Decimal
-    motivo: str
-    estado: EstadoReembolso
-    creado_en: datetime
+    amount: Decimal
+    reason: str
+    status: RefundStatus
+    created_at: datetime
 
 
-# ---------------------------------------------------------------- auditoría
+# ---------------------------------------------------------------- audit
 
 
-class AccionLogOut(_Out):
+class ActionLogOut(_Out):
     id: int
-    accion: str
+    action: str
     ticket_id: int | None
-    pedido_id: int | None
-    parametros: dict[str, Any]
-    resultado: str | None
-    exito: bool
-    requirio_confirmacion: bool
-    instruccion_original: str | None
-    creado_en: datetime
+    order_id: int | None
+    parameters: dict[str, Any]
+    result: str | None
+    success: bool
+    required_confirmation: bool
+    original_instruction: str | None
+    created_at: datetime

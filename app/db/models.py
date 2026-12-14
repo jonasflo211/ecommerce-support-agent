@@ -8,221 +8,221 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 
-Dinero = Numeric(12, 2)
+Money = Numeric(12, 2)
 
 
-def ahora() -> datetime:
+def now() -> datetime:
     return datetime.now(UTC)
 
 
-def _enum(tipo: type[StrEnum], nombre: str) -> Enum:
-    # Guarda el valor ("abierto") en vez del nombre del miembro ("ABIERTO").
-    return Enum(tipo, name=nombre, values_callable=lambda e: [m.value for m in e])
+def _enum(enum_type: type[StrEnum], name: str) -> Enum:
+    # Store the value ("open") instead of the member name ("OPEN").
+    return Enum(enum_type, name=name, values_callable=lambda e: [m.value for m in e])
 
 
 # ---------------------------------------------------------------- enums
 
 
-class EstadoPedido(StrEnum):
-    PENDIENTE_PAGO = "pendiente_pago"
-    PAGADO = "pagado"
-    ENVIADO = "enviado"
-    ENTREGADO = "entregado"
-    CANCELADO = "cancelado"
-    DEVUELTO = "devuelto"
+class OrderStatus(StrEnum):
+    PENDING_PAYMENT = "pending_payment"
+    PAID = "paid"
+    SHIPPED = "shipped"
+    DELIVERED = "delivered"
+    CANCELLED = "cancelled"
+    RETURNED = "returned"
 
 
-class EstadoTicket(StrEnum):
-    ABIERTO = "abierto"
-    EN_PROGRESO = "en_progreso"
-    RESUELTO = "resuelto"
-    CERRADO = "cerrado"
+class TicketStatus(StrEnum):
+    OPEN = "open"
+    IN_PROGRESS = "in_progress"
+    RESOLVED = "resolved"
+    CLOSED = "closed"
 
 
-class PrioridadTicket(StrEnum):
-    BAJA = "baja"
-    MEDIA = "media"
-    ALTA = "alta"
-    CRITICA = "critica"
+class TicketPriority(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
 
 
-class CategoriaTicket(StrEnum):
-    ENVIO = "envio"
-    DEVOLUCION = "devolucion"
-    REEMBOLSO = "reembolso"
-    PAGO = "pago"
-    PRODUCTO_DEFECTUOSO = "producto_defectuoso"
-    CUENTA = "cuenta"
-    OTRO = "otro"
+class TicketCategory(StrEnum):
+    SHIPPING = "shipping"
+    RETURN = "return"
+    REFUND = "refund"
+    PAYMENT = "payment"
+    DEFECTIVE_PRODUCT = "defective_product"
+    ACCOUNT = "account"
+    OTHER = "other"
 
 
-class EstadoReembolso(StrEnum):
-    SOLICITADO = "solicitado"
-    APROBADO = "aprobado"
-    RECHAZADO = "rechazado"
+class RefundStatus(StrEnum):
+    REQUESTED = "requested"
+    APPROVED = "approved"
+    REJECTED = "rejected"
 
 
-# ---------------------------------------------------------------- catálogo y clientes
+# ---------------------------------------------------------------- catalog and customers
 
 
-class Cliente(Base):
-    __tablename__ = "clientes"
+class Customer(Base):
+    __tablename__ = "customers"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    nombre: Mapped[str] = mapped_column(String(120))
+    name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
-    telefono: Mapped[str | None] = mapped_column(String(30))
-    ciudad: Mapped[str | None] = mapped_column(String(80))
-    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora)
+    phone: Mapped[str | None] = mapped_column(String(30))
+    city: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
-    pedidos: Mapped[list["Pedido"]] = relationship(back_populates="cliente")
-    tickets: Mapped[list["Ticket"]] = relationship(back_populates="cliente")
+    orders: Mapped[list["Order"]] = relationship(back_populates="customer")
+    tickets: Mapped[list["Ticket"]] = relationship(back_populates="customer")
 
     def __repr__(self) -> str:
-        return f"<Cliente {self.id} {self.email}>"
+        return f"<Customer {self.id} {self.email}>"
 
 
-class Producto(Base):
-    __tablename__ = "productos"
+class Product(Base):
+    __tablename__ = "products"
     __table_args__ = (
-        CheckConstraint("precio >= 0", name="ck_producto_precio_no_negativo"),
-        CheckConstraint("stock >= 0", name="ck_producto_stock_no_negativo"),
+        CheckConstraint("price >= 0", name="ck_product_price_non_negative"),
+        CheckConstraint("stock >= 0", name="ck_product_stock_non_negative"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     sku: Mapped[str] = mapped_column(String(40), unique=True, index=True)
-    nombre: Mapped[str] = mapped_column(String(200))
-    categoria: Mapped[str] = mapped_column(String(60), index=True)
-    precio: Mapped[Decimal] = mapped_column(Dinero)
+    name: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(60), index=True)
+    price: Mapped[Decimal] = mapped_column(Money)
     stock: Mapped[int] = mapped_column(default=0)
-    activo: Mapped[bool] = mapped_column(default=True)
+    active: Mapped[bool] = mapped_column(default=True)
 
     def __repr__(self) -> str:
-        return f"<Producto {self.sku} {self.nombre!r}>"
+        return f"<Product {self.sku} {self.name!r}>"
 
 
-# ---------------------------------------------------------------- pedidos
+# ---------------------------------------------------------------- orders
 
 
-class Pedido(Base):
-    __tablename__ = "pedidos"
+class Order(Base):
+    __tablename__ = "orders"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), index=True)
-    estado: Mapped[EstadoPedido] = mapped_column(
-        _enum(EstadoPedido, "estado_pedido"), default=EstadoPedido.PENDIENTE_PAGO, index=True
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
+    status: Mapped[OrderStatus] = mapped_column(
+        _enum(OrderStatus, "order_status"), default=OrderStatus.PENDING_PAYMENT, index=True
     )
-    total: Mapped[Decimal] = mapped_column(Dinero)
-    direccion_envio: Mapped[str] = mapped_column(String(250))
-    transportadora: Mapped[str | None] = mapped_column(String(60))
-    numero_guia: Mapped[str | None] = mapped_column(String(60))
-    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora, index=True)
-    enviado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    entregado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    total: Mapped[Decimal] = mapped_column(Money)
+    shipping_address: Mapped[str] = mapped_column(String(250))
+    carrier: Mapped[str | None] = mapped_column(String(60))
+    tracking_number: Mapped[str | None] = mapped_column(String(60))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    shipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    cliente: Mapped[Cliente] = relationship(back_populates="pedidos")
-    items: Mapped[list["ItemPedido"]] = relationship(back_populates="pedido", cascade="all, delete-orphan")
-    tickets: Mapped[list["Ticket"]] = relationship(back_populates="pedido")
-    reembolsos: Mapped[list["Reembolso"]] = relationship(back_populates="pedido")
+    customer: Mapped[Customer] = relationship(back_populates="orders")
+    items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
+    tickets: Mapped[list["Ticket"]] = relationship(back_populates="order")
+    refunds: Mapped[list["Refund"]] = relationship(back_populates="order")
 
     def __repr__(self) -> str:
-        return f"<Pedido {self.id} [{self.estado}] {self.total}>"
+        return f"<Order {self.id} [{self.status}] {self.total}>"
 
 
-class ItemPedido(Base):
-    __tablename__ = "items_pedido"
-    __table_args__ = (CheckConstraint("cantidad > 0", name="ck_item_cantidad_positiva"),)
+class OrderItem(Base):
+    __tablename__ = "order_items"
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_item_quantity_positive"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    pedido_id: Mapped[int] = mapped_column(ForeignKey("pedidos.id", ondelete="CASCADE"), index=True)
-    producto_id: Mapped[int] = mapped_column(ForeignKey("productos.id"))
-    cantidad: Mapped[int]
-    # Precio congelado al momento de la compra: el del catálogo puede cambiar después.
-    precio_unitario: Mapped[Decimal] = mapped_column(Dinero)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    quantity: Mapped[int]
+    # Price frozen at purchase time: the catalog price may change later.
+    unit_price: Mapped[Decimal] = mapped_column(Money)
 
-    pedido: Mapped[Pedido] = relationship(back_populates="items")
-    producto: Mapped[Producto] = relationship()
+    order: Mapped[Order] = relationship(back_populates="items")
+    product: Mapped[Product] = relationship()
 
     @property
     def subtotal(self) -> Decimal:
-        return self.precio_unitario * self.cantidad
+        return self.unit_price * self.quantity
 
 
-# ---------------------------------------------------------------- soporte
+# ---------------------------------------------------------------- support
 
 
 class Ticket(Base):
     __tablename__ = "tickets"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), index=True)
-    pedido_id: Mapped[int | None] = mapped_column(ForeignKey("pedidos.id"), index=True)
-    asunto: Mapped[str] = mapped_column(String(200))
-    descripcion: Mapped[str] = mapped_column(Text)
-    categoria: Mapped[CategoriaTicket] = mapped_column(_enum(CategoriaTicket, "categoria_ticket"), index=True)
-    estado: Mapped[EstadoTicket] = mapped_column(
-        _enum(EstadoTicket, "estado_ticket"), default=EstadoTicket.ABIERTO, index=True
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    subject: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text)
+    category: Mapped[TicketCategory] = mapped_column(_enum(TicketCategory, "ticket_category"), index=True)
+    status: Mapped[TicketStatus] = mapped_column(
+        _enum(TicketStatus, "ticket_status"), default=TicketStatus.OPEN, index=True
     )
-    prioridad: Mapped[PrioridadTicket] = mapped_column(
-        _enum(PrioridadTicket, "prioridad_ticket"), default=PrioridadTicket.MEDIA, index=True
+    priority: Mapped[TicketPriority] = mapped_column(
+        _enum(TicketPriority, "ticket_priority"), default=TicketPriority.MEDIUM, index=True
     )
-    asignado_a: Mapped[str | None] = mapped_column(String(120))
-    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora)
-    actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora, onupdate=ahora)
-    cerrado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assigned_to: Mapped[str | None] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    cliente: Mapped[Cliente] = relationship(back_populates="tickets")
-    pedido: Mapped[Pedido | None] = relationship(back_populates="tickets")
-    comentarios: Mapped[list["Comentario"]] = relationship(
-        back_populates="ticket", cascade="all, delete-orphan", order_by="Comentario.creado_en"
+    customer: Mapped[Customer] = relationship(back_populates="tickets")
+    order: Mapped[Order | None] = relationship(back_populates="tickets")
+    comments: Mapped[list["Comment"]] = relationship(
+        back_populates="ticket", cascade="all, delete-orphan", order_by="Comment.created_at"
     )
 
     def __repr__(self) -> str:
-        return f"<Ticket {self.id} [{self.estado}] {self.asunto!r}>"
+        return f"<Ticket {self.id} [{self.status}] {self.subject!r}>"
 
 
-class Comentario(Base):
-    __tablename__ = "comentarios"
+class Comment(Base):
+    __tablename__ = "comments"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"), index=True)
-    autor: Mapped[str] = mapped_column(String(120))
-    contenido: Mapped[str] = mapped_column(Text)
-    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora)
+    author: Mapped[str] = mapped_column(String(120))
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
-    ticket: Mapped[Ticket] = relationship(back_populates="comentarios")
+    ticket: Mapped[Ticket] = relationship(back_populates="comments")
 
 
-class Reembolso(Base):
-    __tablename__ = "reembolsos"
-    __table_args__ = (CheckConstraint("monto > 0", name="ck_reembolso_monto_positivo"),)
+class Refund(Base):
+    __tablename__ = "refunds"
+    __table_args__ = (CheckConstraint("amount > 0", name="ck_refund_amount_positive"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    pedido_id: Mapped[int] = mapped_column(ForeignKey("pedidos.id"), index=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
     ticket_id: Mapped[int | None] = mapped_column(ForeignKey("tickets.id"), index=True)
-    monto: Mapped[Decimal] = mapped_column(Dinero)
-    motivo: Mapped[str] = mapped_column(Text)
-    estado: Mapped[EstadoReembolso] = mapped_column(
-        _enum(EstadoReembolso, "estado_reembolso"), default=EstadoReembolso.SOLICITADO
+    amount: Mapped[Decimal] = mapped_column(Money)
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[RefundStatus] = mapped_column(
+        _enum(RefundStatus, "refund_status"), default=RefundStatus.REQUESTED
     )
-    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
-    pedido: Mapped[Pedido] = relationship(back_populates="reembolsos")
+    order: Mapped[Order] = relationship(back_populates="refunds")
 
 
-class AccionLog(Base):
-    """Registro de auditoría: cada acción que ejecuta el agente queda aquí."""
+class ActionLog(Base):
+    """Audit log: every action the agent performs is recorded here."""
 
-    __tablename__ = "acciones_log"
+    __tablename__ = "action_log"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    accion: Mapped[str] = mapped_column(String(50), index=True)  # nombre de la tool, p. ej. "cerrar_ticket"
-    # Sin FK a propósito: el log debe sobrevivir aunque el ticket o pedido se borre.
+    action: Mapped[str] = mapped_column(String(50), index=True)  # tool name, e.g. "close_ticket"
+    # No foreign keys on purpose: the log must survive even if the ticket or order is deleted.
     ticket_id: Mapped[int | None] = mapped_column(index=True)
-    pedido_id: Mapped[int | None] = mapped_column(index=True)
-    parametros: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    resultado: Mapped[str | None] = mapped_column(Text)
-    exito: Mapped[bool] = mapped_column(default=True)
-    requirio_confirmacion: Mapped[bool] = mapped_column(default=False)
-    instruccion_original: Mapped[str | None] = mapped_column(Text)
-    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora, index=True)
+    order_id: Mapped[int | None] = mapped_column(index=True)
+    parameters: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    result: Mapped[str | None] = mapped_column(Text)
+    success: Mapped[bool] = mapped_column(default=True)
+    required_confirmation: Mapped[bool] = mapped_column(default=False)
+    original_instruction: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)

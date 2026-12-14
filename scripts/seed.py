@@ -1,8 +1,10 @@
-"""Pobla la base de datos con datos de ejemplo reproducibles de una tienda online.
+"""Populate the database with reproducible sample data for an online store.
 
-Uso:
-    uv run python -m scripts.seed              # borra todo y vuelve a sembrar
-    uv run python -m scripts.seed --si-vacia   # solo siembra si la base está vacía (no borra nada)
+The data (names, products, cities, ticket texts) is in Spanish on purpose: it is a Colombian store.
+
+Usage:
+    uv run python -m scripts.seed               # drop everything and seed again
+    uv run python -m scripts.seed --if-empty    # only seed if the database is empty (deletes nothing)
 """
 
 import random
@@ -15,25 +17,25 @@ from sqlalchemy.orm import Session
 
 from app.db.base import Base
 from app.db.models import (
-    CategoriaTicket,
-    Cliente,
-    Comentario,
-    EstadoPedido,
-    EstadoReembolso,
-    EstadoTicket,
-    ItemPedido,
-    Pedido,
-    PrioridadTicket,
-    Producto,
-    Reembolso,
+    Comment,
+    Customer,
+    Order,
+    OrderItem,
+    OrderStatus,
+    Product,
+    Refund,
+    RefundStatus,
     Ticket,
+    TicketCategory,
+    TicketPriority,
+    TicketStatus,
 )
-from app.db.session import engine as engine_default
+from app.db.session import engine as default_engine
 
-# Fecha de referencia fija para que el seed no dependa del día en que se ejecuta.
-FECHA_BASE = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)
+# Fixed reference date so the seed doesn't depend on the day it runs.
+BASE_DATE = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)
 
-CLIENTES: list[tuple[str, str, str]] = [
+CUSTOMERS: list[tuple[str, str, str]] = [
     ("Laura Gómez", "laura.gomez@example.com", "Bogotá"),
     ("Carlos Ruiz", "carlos.ruiz@example.com", "Medellín"),
     ("María Fernanda López", "mf.lopez@example.com", "Cali"),
@@ -46,8 +48,8 @@ CLIENTES: list[tuple[str, str, str]] = [
     ("Santiago Mejía", "santiago.mejia@example.com", "Manizales"),
 ]
 
-# (sku, nombre, categoría, precio en COP)
-PRODUCTOS: list[tuple[str, str, str, int]] = [
+# (sku, name, category, price in COP)
+PRODUCTS: list[tuple[str, str, str, int]] = [
     ("ELEC-001", "Audífonos inalámbricos con cancelación de ruido", "electronica", 389_900),
     ("ELEC-002", "Cargador rápido USB-C 65W", "electronica", 119_900),
     ("ELEC-003", "Smartwatch deportivo", "electronica", 549_900),
@@ -64,49 +66,49 @@ PRODUCTOS: list[tuple[str, str, str, int]] = [
     ("LIB-002", "Agenda 2027 tapa dura", "libros", 45_900),
 ]
 
-TRANSPORTADORAS: list[str] = ["Servientrega", "Coordinadora", "Interrapidísimo", "Envía"]
-AGENTES_HUMANOS: list[str] = ["Ana Pérez", "Luis Moreno", "Camila Vargas"]
+CARRIERS: list[str] = ["Servientrega", "Coordinadora", "Interrapidísimo", "Envía"]
+HUMAN_AGENTS: list[str] = ["Ana Pérez", "Luis Moreno", "Camila Vargas"]
 
-# Qué tickets tienen sentido según el estado del pedido: (categoría, asunto, descripción).
-PROBLEMAS_POR_ESTADO: dict[EstadoPedido, list[tuple[CategoriaTicket, str, str]]] = {
-    EstadoPedido.PENDIENTE_PAGO: [
-        (CategoriaTicket.PAGO, "El pago con PSE no se confirma", "Pagué por PSE y el pedido sigue como pendiente de pago."),
-        (CategoriaTicket.PAGO, "Tarjeta rechazada", "Mi tarjeta es rechazada al finalizar la compra aunque tiene cupo."),
+# Which tickets make sense for each order status: (category, subject, description).
+ISSUES_BY_STATUS: dict[OrderStatus, list[tuple[TicketCategory, str, str]]] = {
+    OrderStatus.PENDING_PAYMENT: [
+        (TicketCategory.PAYMENT, "El pago con PSE no se confirma", "Pagué por PSE y el pedido sigue como pendiente de pago."),
+        (TicketCategory.PAYMENT, "Tarjeta rechazada", "Mi tarjeta es rechazada al finalizar la compra aunque tiene cupo."),
     ],
-    EstadoPedido.PAGADO: [
-        (CategoriaTicket.ENVIO, "¿Cuándo despachan mi pedido?", "Pagué hace varios días y todavía no tengo número de guía."),
-        (CategoriaTicket.OTRO, "Quiero cambiar la dirección de envío", "Me mudé y necesito que el pedido llegue a otra dirección."),
+    OrderStatus.PAID: [
+        (TicketCategory.SHIPPING, "¿Cuándo despachan mi pedido?", "Pagué hace varios días y todavía no tengo número de guía."),
+        (TicketCategory.OTHER, "Quiero cambiar la dirección de envío", "Me mudé y necesito que el pedido llegue a otra dirección."),
     ],
-    EstadoPedido.ENVIADO: [
-        (CategoriaTicket.ENVIO, "Mi pedido no avanza en la transportadora", "La guía lleva cuatro días sin movimiento."),
-        (CategoriaTicket.ENVIO, "La transportadora dice entregado pero no lo recibí", "El rastreo indica entregado y nadie recibió el paquete."),
+    OrderStatus.SHIPPED: [
+        (TicketCategory.SHIPPING, "Mi pedido no avanza en la transportadora", "La guía lleva cuatro días sin movimiento."),
+        (TicketCategory.SHIPPING, "La transportadora dice entregado pero no lo recibí", "El rastreo indica entregado y nadie recibió el paquete."),
     ],
-    EstadoPedido.ENTREGADO: [
-        (CategoriaTicket.PRODUCTO_DEFECTUOSO, "Producto llegó dañado", "La caja llegó golpeada y el producto no enciende."),
-        (CategoriaTicket.DEVOLUCION, "Quiero devolver un producto", "La talla no me quedó, quiero hacer la devolución."),
-        (CategoriaTicket.PRODUCTO_DEFECTUOSO, "Falta un artículo en el pedido", "Pedí dos productos y en la caja solo venía uno."),
+    OrderStatus.DELIVERED: [
+        (TicketCategory.DEFECTIVE_PRODUCT, "Producto llegó dañado", "La caja llegó golpeada y el producto no enciende."),
+        (TicketCategory.RETURN, "Quiero devolver un producto", "La talla no me quedó, quiero hacer la devolución."),
+        (TicketCategory.DEFECTIVE_PRODUCT, "Falta un artículo en el pedido", "Pedí dos productos y en la caja solo venía uno."),
     ],
-    EstadoPedido.CANCELADO: [
-        (CategoriaTicket.REEMBOLSO, "No me han devuelto el dinero", "Cancelé el pedido hace una semana y el reembolso no aparece."),
+    OrderStatus.CANCELLED: [
+        (TicketCategory.REFUND, "No me han devuelto el dinero", "Cancelé el pedido hace una semana y el reembolso no aparece."),
     ],
-    EstadoPedido.DEVUELTO: [
-        (CategoriaTicket.REEMBOLSO, "Estado de mi reembolso", "Ya devolví el producto, ¿cuándo me reembolsan?"),
+    OrderStatus.RETURNED: [
+        (TicketCategory.REFUND, "Estado de mi reembolso", "Ya devolví el producto, ¿cuándo me reembolsan?"),
     ],
 }
 
-PROBLEMAS_SIN_PEDIDO: list[tuple[CategoriaTicket, str, str]] = [
-    (CategoriaTicket.CUENTA, "No puedo iniciar sesión", "Al ingresar aparece 'contraseña inválida' aunque la acabo de cambiar."),
-    (CategoriaTicket.CUENTA, "Cambiar el correo de mi cuenta", "Quiero actualizar el correo asociado a mi cuenta."),
-    (CategoriaTicket.OTRO, "¿Hacen envíos internacionales?", "Quisiera saber si envían a Ecuador."),
+ISSUES_WITHOUT_ORDER: list[tuple[TicketCategory, str, str]] = [
+    (TicketCategory.ACCOUNT, "No puedo iniciar sesión", "Al ingresar aparece 'contraseña inválida' aunque la acabo de cambiar."),
+    (TicketCategory.ACCOUNT, "Cambiar el correo de mi cuenta", "Quiero actualizar el correo asociado a mi cuenta."),
+    (TicketCategory.OTHER, "¿Hacen envíos internacionales?", "Quisiera saber si envían a Ecuador."),
 ]
 
-COMENTARIOS_SOPORTE: list[str] = [
+SUPPORT_COMMENTS: list[str] = [
     "Estamos revisando tu caso, te contamos en breve.",
     "¿Puedes enviarnos una foto del producto o del empaque?",
     "Escalamos el caso con la transportadora.",
     "Ya aplicamos la solución, por favor confirma.",
 ]
-COMENTARIOS_CLIENTE: list[str] = [
+CUSTOMER_COMMENTS: list[str] = [
     "Adjunto la foto solicitada.",
     "Sigue igual, ¿alguna novedad?",
     "Perfecto, muchas gracias.",
@@ -114,138 +116,138 @@ COMENTARIOS_CLIENTE: list[str] = [
 ]
 
 
-def _crear_pedido(rng: random.Random, cliente: Cliente, productos: list[Producto]) -> Pedido:
-    estado = rng.choices(list(EstadoPedido), weights=[1, 2, 3, 6, 1, 1])[0]
-    creado = FECHA_BASE + timedelta(days=rng.randint(0, 60), hours=rng.randint(0, 12))
+def _create_order(rng: random.Random, customer: Customer, products: list[Product]) -> Order:
+    status = rng.choices(list(OrderStatus), weights=[1, 2, 3, 6, 1, 1])[0]
+    created = BASE_DATE + timedelta(days=rng.randint(0, 60), hours=rng.randint(0, 12))
 
-    pedido = Pedido(
-        cliente=cliente,
-        estado=estado,
-        direccion_envio=f"Calle {rng.randint(1, 150)} # {rng.randint(1, 99)}-{rng.randint(1, 99)}, {cliente.ciudad}",
-        creado_en=creado,
+    order = Order(
+        customer=customer,
+        status=status,
+        shipping_address=f"Calle {rng.randint(1, 150)} # {rng.randint(1, 99)}-{rng.randint(1, 99)}, {customer.city}",
+        created_at=created,
         total=Decimal(0),
     )
-    for producto in rng.sample(productos, k=rng.randint(1, 3)):
-        pedido.items.append(ItemPedido(producto=producto, cantidad=rng.randint(1, 2), precio_unitario=producto.precio))
-    pedido.total = sum((i.subtotal for i in pedido.items), Decimal(0))
+    for product in rng.sample(products, k=rng.randint(1, 3)):
+        order.items.append(OrderItem(product=product, quantity=rng.randint(1, 2), unit_price=product.price))
+    order.total = sum((i.subtotal for i in order.items), Decimal(0))
 
-    # Fechas y guía coherentes con el estado.
-    if estado in (EstadoPedido.ENVIADO, EstadoPedido.ENTREGADO, EstadoPedido.DEVUELTO):
-        pedido.transportadora = rng.choice(TRANSPORTADORAS)
-        pedido.numero_guia = f"{rng.randint(10**9, 10**10 - 1)}"
-        pedido.enviado_en = creado + timedelta(days=rng.randint(1, 3))
-    if estado in (EstadoPedido.ENTREGADO, EstadoPedido.DEVUELTO):
-        assert pedido.enviado_en is not None
-        pedido.entregado_en = pedido.enviado_en + timedelta(days=rng.randint(1, 5))
-    return pedido
+    # Dates and tracking number consistent with the status.
+    if status in (OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.RETURNED):
+        order.carrier = rng.choice(CARRIERS)
+        order.tracking_number = f"{rng.randint(10**9, 10**10 - 1)}"
+        order.shipped_at = created + timedelta(days=rng.randint(1, 3))
+    if status in (OrderStatus.DELIVERED, OrderStatus.RETURNED):
+        assert order.shipped_at is not None
+        order.delivered_at = order.shipped_at + timedelta(days=rng.randint(1, 5))
+    return order
 
 
-def _crear_ticket(rng: random.Random, cliente: Cliente, pedido: Pedido | None) -> Ticket:
-    opciones = PROBLEMAS_POR_ESTADO[pedido.estado] if pedido else PROBLEMAS_SIN_PEDIDO
-    categoria, asunto, descripcion = rng.choice(opciones)
-    # El ticket se abre después del último hito del pedido (entrega, envío o compra).
-    if pedido:
-        referencia = pedido.entregado_en or pedido.enviado_en or pedido.creado_en
+def _create_ticket(rng: random.Random, customer: Customer, order: Order | None) -> Ticket:
+    options = ISSUES_BY_STATUS[order.status] if order else ISSUES_WITHOUT_ORDER
+    category, subject, description = rng.choice(options)
+    # The ticket is opened after the order's last milestone (delivery, shipping or purchase).
+    if order:
+        reference = order.delivered_at or order.shipped_at or order.created_at
     else:
-        referencia = FECHA_BASE + timedelta(days=rng.randint(0, 60))
-    creado = referencia + timedelta(hours=rng.randint(2, 72))
+        reference = BASE_DATE + timedelta(days=rng.randint(0, 60))
+    created = reference + timedelta(hours=rng.randint(2, 72))
 
-    estado = rng.choices(list(EstadoTicket), weights=[4, 3, 2, 2])[0]
-    actualizado = creado + timedelta(hours=rng.randint(1, 72))
+    status = rng.choices(list(TicketStatus), weights=[4, 3, 2, 2])[0]
+    updated = created + timedelta(hours=rng.randint(1, 72))
     ticket = Ticket(
-        cliente=cliente,
-        pedido=pedido,
-        asunto=asunto,
-        descripcion=descripcion,
-        categoria=categoria,
-        estado=estado,
-        prioridad=rng.choices(list(PrioridadTicket), weights=[2, 4, 3, 1])[0],
-        asignado_a=None if estado == EstadoTicket.ABIERTO else rng.choice(AGENTES_HUMANOS),
-        creado_en=creado,
-        actualizado_en=actualizado,
-        cerrado_en=actualizado if estado == EstadoTicket.CERRADO else None,
+        customer=customer,
+        order=order,
+        subject=subject,
+        description=description,
+        category=category,
+        status=status,
+        priority=rng.choices(list(TicketPriority), weights=[2, 4, 3, 1])[0],
+        assigned_to=None if status == TicketStatus.OPEN else rng.choice(HUMAN_AGENTS),
+        created_at=created,
+        updated_at=updated,
+        closed_at=updated if status == TicketStatus.CLOSED else None,
     )
 
-    momento = creado
+    moment = created
     for i in range(rng.randint(0, 3)):
-        momento += timedelta(hours=rng.randint(1, 12))
-        es_soporte = i % 2 == 0
-        ticket.comentarios.append(
-            Comentario(
-                autor=(ticket.asignado_a or "Soporte") if es_soporte else cliente.nombre,
-                contenido=rng.choice(COMENTARIOS_SOPORTE if es_soporte else COMENTARIOS_CLIENTE),
-                creado_en=momento,
+        moment += timedelta(hours=rng.randint(1, 12))
+        from_support = i % 2 == 0
+        ticket.comments.append(
+            Comment(
+                author=(ticket.assigned_to or "Soporte") if from_support else customer.name,
+                content=rng.choice(SUPPORT_COMMENTS if from_support else CUSTOMER_COMMENTS),
+                created_at=moment,
             )
         )
     return ticket
 
 
-def seed(session: Session, n_pedidos: int = 40, n_tickets: int = 25, semilla: int = 42) -> None:
-    """Inserta catálogo, clientes, pedidos, tickets y reembolsos. Determinista para una misma semilla."""
-    rng = random.Random(semilla)
+def seed(session: Session, n_orders: int = 40, n_tickets: int = 25, random_seed: int = 42) -> None:
+    """Insert catalog, customers, orders, tickets and refunds. Deterministic for the same seed."""
+    rng = random.Random(random_seed)
 
-    clientes = [Cliente(nombre=n, email=e, ciudad=c, creado_en=FECHA_BASE - timedelta(days=120)) for n, e, c in CLIENTES]
-    productos = [
-        Producto(sku=s, nombre=n, categoria=c, precio=Decimal(p), stock=rng.randint(0, 50)) for s, n, c, p in PRODUCTOS
+    customers = [Customer(name=n, email=e, city=c, created_at=BASE_DATE - timedelta(days=120)) for n, e, c in CUSTOMERS]
+    products = [
+        Product(sku=s, name=n, category=c, price=Decimal(p), stock=rng.randint(0, 50)) for s, n, c, p in PRODUCTS
     ]
-    session.add_all(clientes + productos)
+    session.add_all(customers + products)
 
-    pedidos = [_crear_pedido(rng, rng.choice(clientes), productos) for _ in range(n_pedidos)]
-    session.add_all(pedidos)
+    orders = [_create_order(rng, rng.choice(customers), products) for _ in range(n_orders)]
+    session.add_all(orders)
 
-    # Todo pedido devuelto tiene un reembolso asociado.
-    for pedido in pedidos:
-        if pedido.estado == EstadoPedido.DEVUELTO:
-            session.add(Reembolso(pedido=pedido, monto=pedido.total, motivo="Devolución del producto",
-                                  estado=rng.choice([EstadoReembolso.SOLICITADO, EstadoReembolso.APROBADO]),
-                                  creado_en=(pedido.entregado_en or pedido.creado_en) + timedelta(days=3)))
+    # Every returned order has a refund.
+    for order in orders:
+        if order.status == OrderStatus.RETURNED:
+            session.add(Refund(order=order, amount=order.total, reason="Devolución del producto",
+                               status=rng.choice([RefundStatus.REQUESTED, RefundStatus.APPROVED]),
+                               created_at=(order.delivered_at or order.created_at) + timedelta(days=3)))
 
-    # ~80 % de los tickets están ligados a un pedido del mismo cliente.
+    # ~80% of tickets are linked to an order of the same customer.
     for _ in range(n_tickets):
         if rng.random() < 0.8:
-            pedido = rng.choice(pedidos)
-            session.add(_crear_ticket(rng, pedido.cliente, pedido))
+            order = rng.choice(orders)
+            session.add(_create_ticket(rng, order.customer, order))
         else:
-            session.add(_crear_ticket(rng, rng.choice(clientes), None))
+            session.add(_create_ticket(rng, rng.choice(customers), None))
 
     session.commit()
 
 
-def reiniciar_y_poblar(engine: Engine = engine_default) -> None:
-    """Borra todas las tablas, las recrea y carga los datos de ejemplo."""
+def reset_and_seed(engine: Engine = default_engine) -> None:
+    """Drop every table, create them again and load the sample data."""
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     with Session(engine) as session:
         seed(session)
-    _reportar(engine)
+    _report(engine)
 
 
-def poblar_si_vacia(engine: Engine = engine_default) -> bool:
-    """Crea las tablas que falten y carga los datos solo si no hay clientes. No borra nada.
+def seed_if_empty(engine: Engine = default_engine) -> bool:
+    """Create any missing tables and load the data only if there are no customers. Deletes nothing.
 
-    Pensado para el arranque del contenedor: reiniciarlo no pierde los datos. Devuelve True si sembró.
+    Meant for container startup: restarting it doesn't lose data. Returns True if it seeded.
     """
     Base.metadata.create_all(engine)
     with Session(engine) as session:
-        if session.scalar(select(func.count()).select_from(Cliente)):
-            print("La base ya tiene datos: no se siembra.")
+        if session.scalar(select(func.count()).select_from(Customer)):
+            print("The database already has data: not seeding.")
             return False
         seed(session)
-    _reportar(engine)
+    _report(engine)
     return True
 
 
-def _reportar(engine: Engine) -> None:
+def _report(engine: Engine) -> None:
     with Session(engine) as session:
-        conteos = {
-            modelo.__tablename__: session.scalar(select(func.count()).select_from(modelo))
-            for modelo in (Cliente, Producto, Pedido, Ticket, Reembolso)
+        counts = {
+            model.__tablename__: session.scalar(select(func.count()).select_from(model))
+            for model in (Customer, Product, Order, Ticket, Refund)
         }
-    print(f"Seed listo en {engine.url.render_as_string(hide_password=True)}: {conteos}")
+    print(f"Seed done on {engine.url.render_as_string(hide_password=True)}: {counts}")
 
 
 if __name__ == "__main__":
-    if "--si-vacia" in sys.argv[1:]:
-        poblar_si_vacia()
+    if "--if-empty" in sys.argv[1:]:
+        seed_if_empty()
     else:
-        reiniciar_y_poblar()
+        reset_and_seed()

@@ -1,6 +1,6 @@
-"""Tools del agente: entrada validada con Pydantic, descripción para el modelo y función que la ejecuta.
+"""Agent tools: input validated with Pydantic, a description for the model and the function that runs it.
 
-Cada tool reutiliza app/services, así que aplica las mismas reglas de negocio que la API.
+Every tool reuses app/services, so it enforces the same business rules as the API.
 """
 
 from collections.abc import Callable
@@ -11,346 +11,344 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema
 from sqlalchemy.orm import Session
 
-from app.db.models import CategoriaTicket, EstadoPedido, EstadoTicket, Pedido, PrioridadTicket
+from app.db.models import Order, OrderStatus, TicketCategory, TicketPriority, TicketStatus
 from app.schemas import (
-    ClienteOut,
-    ComentarioCrear,
-    ComentarioOut,
-    PedidoOut,
-    ReembolsoCrear,
-    ReembolsoOut,
-    TicketActualizar,
-    TicketCrear,
-    TicketDetalleOut,
+    CommentCreate,
+    CommentOut,
+    CustomerOut,
+    OrderOut,
+    RefundCreate,
+    RefundOut,
+    TicketCreate,
+    TicketDetailOut,
     TicketOut,
+    TicketUpdate,
 )
-from app.services import ErrorServicio, clientes, pedidos, reembolsos, reglas, tickets
+from app.services import ServiceError, customers, orders, refunds, rules, tickets
 
-AUTOR_AGENTE = "agente"
+AGENT_AUTHOR = "agent"
 
-# El modelo envía los montos como string ("150000.00") para que nunca pasen por float.
-MontoTool = Annotated[
+# The model sends amounts as strings ("150000.00") so they never go through float.
+ToolAmount = Annotated[
     Decimal,
     Field(gt=0, max_digits=12, decimal_places=2),
     WithJsonSchema({
         "type": "string",
         "pattern": r"^\d+(\.\d{1,2})?$",
-        "description": "Monto en pesos colombianos como string, con hasta 2 decimales. Ej: \"150000.00\"",
+        "description": "Amount in Colombian pesos as a string, with up to 2 decimals. E.g. \"150000.00\"",
     }),
 ]
 
 
-class _Entrada(BaseModel):
-    # additionalProperties: false en el schema: el modelo no puede inventar parámetros.
+class _Input(BaseModel):
+    # additionalProperties: false in the schema, so the model can't invent parameters.
     model_config = ConfigDict(extra="forbid")
 
 
 @dataclass(frozen=True)
 class Tool:
-    nombre: str
-    descripcion: str
-    entrada: type[_Entrada]
-    funcion: Callable[[Session, Any], Any]
-    # Decide, con la entrada ya validada, si la acción necesita confirmación humana antes de ejecutarse.
-    requiere_confirmacion: Callable[[Any], bool] = lambda _entrada: False
-    # False para las consultas: no cambian nada en la base de datos.
-    modifica: bool = True
+    name: str
+    description: str
+    input_model: type[_Input]
+    handler: Callable[[Session, Any], Any]
+    # Decides, from the validated input, whether the action needs human confirmation before running.
+    requires_confirmation: Callable[[Any], bool] = lambda _input: False
+    # False for lookups: they don't change anything in the database.
+    modifies: bool = True
 
-    def definicion(self) -> dict[str, Any]:
-        """Definición en el formato de tools de la API de Claude."""
-        return {"name": self.nombre, "description": self.descripcion, "input_schema": _schema(self.entrada)}
+    def definition(self) -> dict[str, Any]:
+        """Definition in the Claude API tool format (the providers' neutral format)."""
+        return {"name": self.name, "description": self.description, "input_schema": _schema(self.input_model)}
 
 
-def _schema(modelo: type[BaseModel]) -> dict[str, Any]:
-    """JSON Schema del modelo, autocontenido y compacto.
+def _schema(model: type[BaseModel]) -> dict[str, Any]:
+    """The model's JSON Schema, self-contained and compact.
 
-    Quita los "title" que agrega Pydantic (solo gastan tokens) y reemplaza cada $ref por su definición:
-    los modelos locales pequeños se equivocan con referencias.
+    Drops the "title" keys Pydantic adds (they only cost tokens) and replaces every $ref with its
+    definition: small local models get references wrong.
     """
-    schema = modelo.model_json_schema()
-    definiciones_ = schema.pop("$defs", {})
+    schema = model.model_json_schema()
+    definitions = schema.pop("$defs", {})
 
-    def limpiar(nodo: Any) -> Any:
-        if isinstance(nodo, dict):
-            if "$ref" in nodo:
-                return limpiar(definiciones_[nodo["$ref"].rsplit("/", 1)[-1]])
-            return {k: limpiar(v) for k, v in nodo.items() if k != "title"}
-        if isinstance(nodo, list):
-            return [limpiar(v) for v in nodo]
-        return nodo
+    def clean(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                return clean(definitions[node["$ref"].rsplit("/", 1)[-1]])
+            return {k: clean(v) for k, v in node.items() if k != "title"}
+        if isinstance(node, list):
+            return [clean(v) for v in node]
+        return node
 
-    return limpiar(schema)
-
-
-def _json(modelo: type[BaseModel], obj: Any) -> dict[str, Any]:
-    return modelo.model_validate(obj).model_dump(mode="json")
+    return clean(schema)
 
 
-def _siempre(_entrada: Any) -> bool:
+def _json(schema: type[BaseModel], obj: Any) -> dict[str, Any]:
+    return schema.model_validate(obj).model_dump(mode="json")
+
+
+def _always(_input: Any) -> bool:
     return True
 
 
-# ---------------------------------------------------------------- consultas
+# ---------------------------------------------------------------- lookups
 
 
-class BuscarClienteEntrada(_Entrada):
-    email: str | None = Field(default=None, description="Email exacto del cliente")
-    nombre: str | None = Field(default=None, description="Nombre o parte del nombre; no distingue mayúsculas")
+class FindCustomerInput(_Input):
+    email: str | None = Field(default=None, description="Customer's exact email")
+    name: str | None = Field(default=None, description="Full or partial name; case-insensitive")
 
 
-def buscar_cliente(db: Session, e: BuscarClienteEntrada) -> list[dict[str, Any]]:
-    if not e.email and not e.nombre:
-        raise ErrorServicio("Indica email o nombre para buscar al cliente")
-    return [_json(ClienteOut, c) for c in clientes.listar(db, email=e.email, nombre=e.nombre, limite=10)]
+def find_customer(db: Session, i: FindCustomerInput) -> list[dict[str, Any]]:
+    if not i.email and not i.name:
+        raise ServiceError("Provide an email or a name to search for the customer")
+    return [_json(CustomerOut, c) for c in customers.find(db, email=i.email, name=i.name, limit=10)]
 
 
-class ConsultarPedidoEntrada(_Entrada):
-    pedido_id: int = Field(description="ID del pedido")
+class GetOrderInput(_Input):
+    order_id: int = Field(description="Order ID")
 
 
-def _detalle_pedido(db: Session, pedido: Pedido) -> dict[str, Any]:
-    limite = reglas.fecha_limite_reembolso(pedido)
+def _order_detail(db: Session, order: Order) -> dict[str, Any]:
+    deadline = rules.refund_deadline(order)
     try:
-        reglas.validar_reembolsable(pedido)
-        reembolsable = True
-    except ErrorServicio:
-        reembolsable = False
+        rules.validate_refundable(order)
+        refundable = True
+    except ServiceError:
+        refundable = False
     return {
-        **_json(PedidoOut, pedido),
+        **_json(OrderOut, order),
         "items": [
-            {"producto_id": i.producto_id, "sku": i.producto.sku, "producto": i.producto.nombre,
-             "cantidad": i.cantidad, "precio_unitario": str(i.precio_unitario), "subtotal": str(i.subtotal)}
-            for i in pedido.items
+            {"product_id": i.product_id, "sku": i.product.sku, "product": i.product.name,
+             "quantity": i.quantity, "unit_price": str(i.unit_price), "subtotal": str(i.subtotal)}
+            for i in order.items
         ],
-        "reembolsos": [_json(ReembolsoOut, r) for r in pedido.reembolsos],
-        "disponible_para_reembolso": str(pedido.total - reembolsos.comprometido(db, pedido.id)),
-        "reembolsable_hasta": limite.isoformat() if limite and pedido.estado in reglas.ESTADOS_REEMBOLSABLES else None,
-        # Calculado aquí con el reloj del servidor: el modelo no necesita saber la fecha de hoy.
-        "reembolsable_hoy": reembolsable,
+        "refunds": [_json(RefundOut, r) for r in order.refunds],
+        "available_for_refund": str(order.total - refunds.committed(db, order.id)),
+        "refundable_until": deadline.isoformat() if deadline and order.status in rules.REFUNDABLE_STATUSES else None,
+        # Computed here with the server clock: the model doesn't need to know today's date.
+        "refundable_today": refundable,
     }
 
 
-def consultar_pedido(db: Session, e: ConsultarPedidoEntrada) -> dict[str, Any]:
-    return _detalle_pedido(db, pedidos.obtener(db, e.pedido_id))
+def get_order(db: Session, i: GetOrderInput) -> dict[str, Any]:
+    return _order_detail(db, orders.get(db, i.order_id))
 
 
-class ListarPedidosClienteEntrada(_Entrada):
-    cliente_id: int = Field(description="ID del cliente (búscalo antes con buscar_cliente si no lo tienes)")
-    estado: EstadoPedido | None = Field(default=None, description="Filtrar por estado del pedido")
+class ListCustomerOrdersInput(_Input):
+    customer_id: int = Field(description="Customer ID (look it up first with find_customer if you don't have it)")
+    status: OrderStatus | None = Field(default=None, description="Filter by order status")
 
 
-def listar_pedidos_cliente(db: Session, e: ListarPedidosClienteEntrada) -> list[dict[str, Any]]:
-    clientes.obtener(db, e.cliente_id)  # 404 claro si el cliente no existe
-    return [_json(PedidoOut, p) for p in pedidos.listar(db, cliente_id=e.cliente_id, estado=e.estado, limite=50)]
+def list_customer_orders(db: Session, i: ListCustomerOrdersInput) -> list[dict[str, Any]]:
+    customers.get(db, i.customer_id)  # clear 404 if the customer doesn't exist
+    return [_json(OrderOut, o) for o in orders.find(db, customer_id=i.customer_id, status=i.status, limit=50)]
 
 
-class ConsultarTicketEntrada(_Entrada):
-    ticket_id: int = Field(description="ID del ticket")
+class GetTicketInput(_Input):
+    ticket_id: int = Field(description="Ticket ID")
 
 
-def consultar_ticket(db: Session, e: ConsultarTicketEntrada) -> dict[str, Any]:
-    return _json(TicketDetalleOut, tickets.obtener(db, e.ticket_id))
+def get_ticket(db: Session, i: GetTicketInput) -> dict[str, Any]:
+    return _json(TicketDetailOut, tickets.get(db, i.ticket_id))
 
 
-class ListarTicketsEntrada(_Entrada):
-    cliente_id: int | None = Field(default=None, description="Solo tickets de este cliente")
-    pedido_id: int | None = Field(default=None, description="Solo tickets de este pedido")
-    estado: EstadoTicket | None = None
-    prioridad: PrioridadTicket | None = None
-    categoria: CategoriaTicket | None = None
+class ListTicketsInput(_Input):
+    customer_id: int | None = Field(default=None, description="Only this customer's tickets")
+    order_id: int | None = Field(default=None, description="Only this order's tickets")
+    status: TicketStatus | None = None
+    priority: TicketPriority | None = None
+    category: TicketCategory | None = None
 
 
-def listar_tickets(db: Session, e: ListarTicketsEntrada) -> list[dict[str, Any]]:
-    return [_json(TicketOut, t) for t in tickets.listar(db, **e.model_dump(), limite=50)]
+def list_tickets(db: Session, i: ListTicketsInput) -> list[dict[str, Any]]:
+    return [_json(TicketOut, t) for t in tickets.find(db, **i.model_dump(), limit=50)]
 
 
 # ---------------------------------------------------------------- tickets
 
 
-class CrearTicketEntrada(_Entrada):
-    cliente_id: int
-    pedido_id: int | None = Field(default=None, description="Pedido relacionado, si el caso es sobre un pedido")
-    asunto: str = Field(description="Resumen de una línea del problema")
-    descripcion: str = Field(description="Detalle del problema en palabras del cliente")
-    categoria: CategoriaTicket
-    prioridad: PrioridadTicket = Field(
-        default=PrioridadTicket.MEDIA,
-        description="alta si hay dinero en riesgo o el cliente está sin su producto; critica solo para fraude o cobros duplicados",
+class CreateTicketInput(_Input):
+    customer_id: int
+    order_id: int | None = Field(default=None, description="Related order, if the case is about an order")
+    subject: str = Field(description="One-line summary of the problem")
+    description: str = Field(description="Details of the problem in the customer's words")
+    category: TicketCategory
+    priority: TicketPriority = Field(
+        default=TicketPriority.MEDIUM,
+        description="high if money is at risk or the customer is left without their product; critical only for fraud or duplicate charges",
     )
 
 
-def crear_ticket(db: Session, e: CrearTicketEntrada) -> dict[str, Any]:
-    return _json(TicketOut, tickets.crear(db, TicketCrear(**e.model_dump())))
+def create_ticket(db: Session, i: CreateTicketInput) -> dict[str, Any]:
+    return _json(TicketOut, tickets.create(db, TicketCreate(**i.model_dump())))
 
 
-class ActualizarTicketEntrada(_Entrada):
+class UpdateTicketInput(_Input):
     ticket_id: int
-    # Sin "cerrado": cerrar tiene su propia tool, que exige confirmación.
-    estado: Literal["abierto", "en_progreso", "resuelto"] | None = None
-    prioridad: PrioridadTicket | None = None
-    asignado_a: str | None = Field(default=None, description="Persona o equipo responsable")
+    # No "closed": closing has its own tool, which requires confirmation.
+    status: Literal["open", "in_progress", "resolved"] | None = None
+    priority: TicketPriority | None = None
+    assigned_to: str | None = Field(default=None, description="Person or team in charge")
 
 
-def actualizar_ticket(db: Session, e: ActualizarTicketEntrada) -> dict[str, Any]:
-    cambios = TicketActualizar(**e.model_dump(exclude={"ticket_id"}, exclude_none=True))
-    return _json(TicketOut, tickets.actualizar(db, e.ticket_id, cambios))
+def update_ticket(db: Session, i: UpdateTicketInput) -> dict[str, Any]:
+    changes = TicketUpdate(**i.model_dump(exclude={"ticket_id"}, exclude_none=True))
+    return _json(TicketOut, tickets.update(db, i.ticket_id, changes))
 
 
-class ComentarTicketEntrada(_Entrada):
+class AddTicketCommentInput(_Input):
     ticket_id: int
-    contenido: str = Field(description="Nota interna: qué se revisó, qué se hizo o qué falta")
+    content: str = Field(description="Internal note: what was checked, what was done or what is still pending")
 
 
-def comentar_ticket(db: Session, e: ComentarTicketEntrada) -> dict[str, Any]:
-    comentario = tickets.comentar(db, e.ticket_id, ComentarioCrear(autor=AUTOR_AGENTE, contenido=e.contenido))
-    return _json(ComentarioOut, comentario)
+def add_ticket_comment(db: Session, i: AddTicketCommentInput) -> dict[str, Any]:
+    comment = tickets.add_comment(db, i.ticket_id, CommentCreate(author=AGENT_AUTHOR, content=i.content))
+    return _json(CommentOut, comment)
 
 
-class CerrarTicketEntrada(_Entrada):
+class CloseTicketInput(_Input):
     ticket_id: int
-    resolucion: str = Field(description="Cómo se resolvió el caso; queda como último comentario del ticket")
+    resolution: str = Field(description="How the case was resolved; stored as the ticket's last comment")
 
 
-def cerrar_ticket(db: Session, e: CerrarTicketEntrada) -> dict[str, Any]:
-    # Valida antes de comentar, para no dejar un comentario de cierre en un ticket que no se cierra.
-    ticket = tickets.obtener(db, e.ticket_id)
-    reglas.validar_cierre_ticket(ticket.id, reembolsos.pendientes_de_ticket(db, ticket.id))
-    tickets.comentar(db, e.ticket_id, ComentarioCrear(autor=AUTOR_AGENTE, contenido=f"Cierre: {e.resolucion}"))
-    return _json(TicketOut, tickets.actualizar(db, e.ticket_id, TicketActualizar(estado=EstadoTicket.CERRADO)))
+def close_ticket(db: Session, i: CloseTicketInput) -> dict[str, Any]:
+    # Validate before commenting, so a ticket that won't close doesn't get a closing comment.
+    ticket = tickets.get(db, i.ticket_id)
+    rules.validate_ticket_closure(ticket.id, refunds.pending_for_ticket(db, ticket.id))
+    tickets.add_comment(db, i.ticket_id, CommentCreate(author=AGENT_AUTHOR, content=f"Closed: {i.resolution}"))
+    return _json(TicketOut, tickets.update(db, i.ticket_id, TicketUpdate(status=TicketStatus.CLOSED)))
 
 
-# ---------------------------------------------------------------- pedidos y reembolsos
+# ---------------------------------------------------------------- orders and refunds
 
 
-class CancelarPedidoEntrada(_Entrada):
-    pedido_id: int
-    motivo: str = Field(description="Por qué se cancela, según lo que dijo el cliente")
+class CancelOrderInput(_Input):
+    order_id: int
+    reason: str = Field(description="Why it is being cancelled, according to the customer")
 
 
-def cancelar_pedido(db: Session, e: CancelarPedidoEntrada) -> dict[str, Any]:
-    return _detalle_pedido(db, pedidos.cancelar(db, e.pedido_id))
+def cancel_order(db: Session, i: CancelOrderInput) -> dict[str, Any]:
+    return _order_detail(db, orders.cancel(db, i.order_id))
 
 
-class SolicitarReembolsoEntrada(_Entrada):
-    pedido_id: int
-    monto: MontoTool
-    motivo: str
-    ticket_id: int | None = Field(default=None, description="Ticket del caso; recomendado para trazabilidad")
+class RequestRefundInput(_Input):
+    order_id: int
+    amount: ToolAmount
+    reason: str
+    ticket_id: int | None = Field(default=None, description="Ticket for the case; recommended for traceability")
 
 
-def solicitar_reembolso(db: Session, e: SolicitarReembolsoEntrada) -> dict[str, Any]:
-    return _json(ReembolsoOut, reembolsos.crear(db, ReembolsoCrear(**e.model_dump())))
+def request_refund(db: Session, i: RequestRefundInput) -> dict[str, Any]:
+    return _json(RefundOut, refunds.create(db, RefundCreate(**i.model_dump())))
 
 
-class ResolverReembolsoEntrada(_Entrada):
-    reembolso_id: int
+class ResolveRefundInput(_Input):
+    refund_id: int
 
 
-def aprobar_reembolso(db: Session, e: ResolverReembolsoEntrada) -> dict[str, Any]:
-    return _json(ReembolsoOut, reembolsos.aprobar(db, e.reembolso_id))
+def approve_refund(db: Session, i: ResolveRefundInput) -> dict[str, Any]:
+    return _json(RefundOut, refunds.approve(db, i.refund_id))
 
 
-class RechazarReembolsoEntrada(_Entrada):
-    reembolso_id: int
-    motivo: str = Field(description="Por qué se rechaza; se registra en el ticket del reembolso si tiene uno")
+class RejectRefundInput(_Input):
+    refund_id: int
+    reason: str = Field(description="Why it is rejected; recorded on the refund's ticket if it has one")
 
 
-def rechazar_reembolso(db: Session, e: RechazarReembolsoEntrada) -> dict[str, Any]:
-    reembolso = reembolsos.rechazar(db, e.reembolso_id)
-    if reembolso.ticket_id is not None:
-        tickets.comentar(db, reembolso.ticket_id, ComentarioCrear(
-            autor=AUTOR_AGENTE, contenido=f"Reembolso {reembolso.id} rechazado: {e.motivo}"))
-    return _json(ReembolsoOut, reembolso)
+def reject_refund(db: Session, i: RejectRefundInput) -> dict[str, Any]:
+    refund = refunds.reject(db, i.refund_id)
+    if refund.ticket_id is not None:
+        tickets.add_comment(db, refund.ticket_id, CommentCreate(
+            author=AGENT_AUTHOR, content=f"Refund {refund.id} rejected: {i.reason}"))
+    return _json(RefundOut, refund)
 
 
-# ---------------------------------------------------------------- registro
+# ---------------------------------------------------------------- registry
 
 TOOLS: list[Tool] = [
     Tool(
-        "buscar_cliente",
-        "Busca clientes por email exacto o por nombre parcial. Úsala primero cuando el usuario mencione "
-        "a un cliente por nombre o email y necesites su ID para cualquier otra tool. Devuelve hasta 10 coincidencias; "
-        "si hay varias, pregunta cuál es antes de actuar.",
-        BuscarClienteEntrada, buscar_cliente, modifica=False,
+        "find_customer",
+        "Search customers by exact email or partial name. Use it first whenever the operator mentions a "
+        "customer by name or email and you need their ID for any other tool. Returns up to 10 matches; if "
+        "there are several, ask which one before acting.",
+        FindCustomerInput, find_customer, modifies=False,
     ),
     Tool(
-        "consultar_pedido",
-        "Devuelve el detalle de un pedido: estado, fechas, guía, productos, reembolsos existentes, monto aún "
-        "disponible para reembolsar, fecha límite de reembolso y si hoy todavía es reembolsable. Úsala antes de cancelar o reembolsar un pedido, "
-        "y siempre que el usuario pregunte por el estado o contenido de un pedido.",
-        ConsultarPedidoEntrada, consultar_pedido, modifica=False,
+        "get_order",
+        "Return an order's details: status, dates, tracking number, products, existing refunds, amount still "
+        "available to refund, refund deadline and whether it can still be refunded today. Use it before "
+        "cancelling or refunding an order, and whenever the operator asks about an order's status or contents.",
+        GetOrderInput, get_order, modifies=False,
     ),
     Tool(
-        "listar_pedidos_cliente",
-        "Lista los pedidos de un cliente, opcionalmente filtrados por estado. Úsala cuando el usuario hable "
-        "de 'su pedido' o 'el último pedido' sin dar el número.",
-        ListarPedidosClienteEntrada, listar_pedidos_cliente, modifica=False,
+        "list_customer_orders",
+        "List a customer's orders, optionally filtered by status. Use it when the operator talks about "
+        "'their order' or 'the last order' without giving the number.",
+        ListCustomerOrdersInput, list_customer_orders, modifies=False,
     ),
     Tool(
-        "consultar_ticket",
-        "Devuelve un ticket con todos sus comentarios. Úsala antes de actualizar o cerrar un ticket para "
-        "conocer su historial.",
-        ConsultarTicketEntrada, consultar_ticket, modifica=False,
+        "get_ticket",
+        "Return a ticket with all its comments. Use it before updating or closing a ticket to know its history.",
+        GetTicketInput, get_ticket, modifies=False,
     ),
     Tool(
-        "listar_tickets",
-        "Lista tickets filtrando por cliente, pedido, estado, prioridad o categoría. Úsala para ver si ya existe "
-        "un ticket del caso antes de crear uno nuevo, o cuando pidan un resumen de tickets abiertos o urgentes.",
-        ListarTicketsEntrada, listar_tickets, modifica=False,
+        "list_tickets",
+        "List tickets filtered by customer, order, status, priority or category. Use it to check whether a "
+        "ticket for the case already exists before creating one, or when asked for a summary of open or urgent tickets.",
+        ListTicketsInput, list_tickets, modifies=False,
     ),
     Tool(
-        "crear_ticket",
-        "Abre un ticket de soporte para un cliente. Úsala cuando el cliente reporte un problema nuevo y no "
-        "exista ya un ticket abierto del mismo caso (revísalo con listar_tickets).",
-        CrearTicketEntrada, crear_ticket,
+        "create_ticket",
+        "Open a support ticket for a customer. Use it when the customer reports a new problem and there is no "
+        "open ticket for the same case yet (check with list_tickets).",
+        CreateTicketInput, create_ticket,
     ),
     Tool(
-        "actualizar_ticket",
-        "Cambia estado (abierto, en_progreso, resuelto), prioridad o responsable de un ticket. "
-        "No sirve para cerrar: para eso usa cerrar_ticket.",
-        ActualizarTicketEntrada, actualizar_ticket,
+        "update_ticket",
+        "Change a ticket's status (open, in_progress, resolved), priority or assignee. "
+        "It cannot close tickets: use close_ticket for that.",
+        UpdateTicketInput, update_ticket,
     ),
     Tool(
-        "comentar_ticket",
-        "Agrega una nota interna a un ticket. Úsala para dejar constancia de lo que revisaste o hiciste en el caso.",
-        ComentarTicketEntrada, comentar_ticket,
+        "add_ticket_comment",
+        "Add an internal note to a ticket. Use it to record what you checked or did on the case.",
+        AddTicketCommentInput, add_ticket_comment,
     ),
     Tool(
-        "cerrar_ticket",
-        "Cierra un ticket dejando la resolución como comentario. Requiere confirmación humana. Falla si el "
-        "ticket tiene reembolsos sin aprobar ni rechazar.",
-        CerrarTicketEntrada, cerrar_ticket, _siempre,
+        "close_ticket",
+        "Close a ticket, recording the resolution as a comment. Requires human confirmation. Fails if the "
+        "ticket has refunds that were neither approved nor rejected.",
+        CloseTicketInput, close_ticket, _always,
     ),
     Tool(
-        "cancelar_pedido",
-        "Cancela un pedido y devuelve sus productos al inventario. Requiere confirmación humana. Solo funciona "
-        "con pedidos pendientes de pago o pagados; uno ya enviado no se puede cancelar (ofrece un reembolso "
-        "después de la entrega).",
-        CancelarPedidoEntrada, cancelar_pedido, _siempre,
+        "cancel_order",
+        "Cancel an order and return its products to stock. Requires human confirmation. Only works for orders "
+        "that are pending payment or paid; a shipped order can't be cancelled (offer a refund after delivery).",
+        CancelOrderInput, cancel_order, _always,
     ),
     Tool(
-        "solicitar_reembolso",
-        "Registra una solicitud de reembolso para un pedido entregado hace 30 días o menos, por un monto que no "
-        "supere lo disponible (consúltalo con consultar_pedido). Queda en estado solicitado hasta que se apruebe. "
-        f"Montos mayores a {reglas.UMBRAL_CONFIRMACION_REEMBOLSO} requieren confirmación humana.",
-        SolicitarReembolsoEntrada, solicitar_reembolso,
-        lambda e: reglas.reembolso_requiere_confirmacion(e.monto),
+        "request_refund",
+        "Record a refund request for an order delivered 30 days ago or less, for an amount that doesn't exceed "
+        "what is available (check it with get_order). It stays requested until approved. "
+        f"Amounts above {rules.REFUND_CONFIRMATION_THRESHOLD} require human confirmation.",
+        RequestRefundInput, request_refund,
+        lambda i: rules.refund_requires_confirmation(i.amount),
     ),
     Tool(
-        "aprobar_reembolso",
-        "Aprueba un reembolso solicitado; el dinero se devuelve al cliente. Requiere confirmación humana.",
-        ResolverReembolsoEntrada, aprobar_reembolso, _siempre,
+        "approve_refund",
+        "Approve a requested refund; the money goes back to the customer. Requires human confirmation.",
+        ResolveRefundInput, approve_refund, _always,
     ),
     Tool(
-        "rechazar_reembolso",
-        "Rechaza un reembolso solicitado y registra el motivo en su ticket. Requiere confirmación humana.",
-        RechazarReembolsoEntrada, rechazar_reembolso, _siempre,
+        "reject_refund",
+        "Reject a requested refund and record the reason on its ticket. Requires human confirmation.",
+        RejectRefundInput, reject_refund, _always,
     ),
 ]
 
-TOOLS_POR_NOMBRE: dict[str, Tool] = {t.nombre: t for t in TOOLS}
+TOOLS_BY_NAME: dict[str, Tool] = {t.name: t for t in TOOLS}
 
 
-def definiciones() -> list[dict[str, Any]]:
-    """Lista de tools para pasar en `tools=` a la API de Claude. Orden fijo: ayuda al prompt caching."""
-    return [t.definicion() for t in TOOLS]
+def definitions() -> list[dict[str, Any]]:
+    """Tool list to send to the model. Fixed order: it helps prompt caching."""
+    return [t.definition() for t in TOOLS]

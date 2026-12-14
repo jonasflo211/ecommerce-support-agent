@@ -2,27 +2,27 @@ services:
   db:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: soporte
-      POSTGRES_PASSWORD: soporte
-      POSTGRES_DB: ecommerce_soporte
+      POSTGRES_USER: support
+      POSTGRES_PASSWORD: support
+      POSTGRES_DB: ecommerce_support
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U soporte -d ecommerce_soporte"]
+      test: ["CMD-SHELL", "pg_isready -U support -d ecommerce_support"]
       interval: 5s
       timeout: 3s
       retries: 10
 
-  # API + agente. Chat: docker compose run --rm api python -m app.agent.cli
+  # API + agent. Chat: docker compose run --rm api python -m app.agent.cli
   api:
     build: .
     environment:
-      DATABASE_URL: postgresql+psycopg://soporte:soporte@db:5432/ecommerce_soporte
-      AGENTE_PROVEEDOR: ${AGENTE_PROVEEDOR:-ollama}
-      AGENTE_MODELO: ${AGENTE_MODELO:-}
-      # Por defecto el servicio ollama de abajo; para un Ollama del host: http://host.docker.internal:11434
+      DATABASE_URL: postgresql+psycopg://support:support@db:5432/ecommerce_support
+      AGENT_PROVIDER: ${AGENT_PROVIDER:-ollama}
+      AGENT_MODEL: ${AGENT_MODEL:-}
+      # The ollama service below by default; for an Ollama on the host: http://host.docker.internal:11434
       OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
@@ -33,7 +33,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  # Opcional (perfil "ollama"): modelo local en un contenedor.
+  # Optional ("ollama" profile): a local model in a container.
   #   docker compose --profile ollama up -d
   #   docker compose exec ollama ollama pull qwen2.5:3b
   ollama:
@@ -43,7 +43,7 @@ services:
       - "11434:11434"
     volumes:
       - ollama:/root/.ollama
-    # Con GPU NVIDIA (requiere NVIDIA Container Toolkit), descomenta:
+    # With an NVIDIA GPU (requires the NVIDIA Container Toolkit), uncomment:
     # deploy:
     #   resources:
     #     reservations:

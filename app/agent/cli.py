@@ -1,67 +1,67 @@
-"""Chat de consola con el agente: `uv run python -m app.agent.cli`.
+"""Console chat with the agent: `uv run python -m app.agent.cli`.
 
-El proveedor del modelo se elige en .env (AGENTE_PROVEEDOR=ollama | claude).
-Las acciones que requieren confirmación se muestran y se aprueban o rechazan una por una.
+The model provider is chosen in .env (AGENT_PROVIDER=ollama | claude).
+Actions that require confirmation are shown and approved or rejected one by one.
+The operator works in Spanish, so the console text is in Spanish.
 """
 
 import json
 
-from app.agent.agente import Agente, RespuestaAgente
-from app.agent.proveedores import ErrorProveedor, crear_proveedor
+from app.agent.agent import Agent, AgentResponse
+from app.agent.providers import ProviderError, create_provider
 from app.db.session import SessionLocal
 
-
-def _confirmar(respuesta: RespuestaAgente) -> dict[str, bool]:
-    decisiones: dict[str, bool] = {}
-    for p in respuesta.pendientes:
-        print(f"\n⚠️  El agente quiere ejecutar: {p.nombre}")
-        print(json.dumps(p.entrada, ensure_ascii=False, indent=2))
-        decisiones[p.tool_use_id] = input("¿Confirmas? [s/N] ").strip().lower() in {"s", "si", "sí"}
-    return decisiones
+STATUS_LABELS = {"executed": "✅ ejecutada", "failed": "❌ fallida", "rejected": "⛔ rechazada"}
 
 
-ICONOS = {"ejecutada": "✅", "fallida": "❌", "rechazada": "⛔"}
+def _confirm(response: AgentResponse) -> dict[str, bool]:
+    decisions: dict[str, bool] = {}
+    for p in response.pending:
+        print(f"\n⚠️  El agente quiere ejecutar: {p.name}")
+        print(json.dumps(p.input, ensure_ascii=False, indent=2))
+        decisions[p.tool_use_id] = input("¿Confirmas? [s/N] ").strip().lower() in {"s", "si", "sí", "y", "yes"}
+    return decisions
 
 
-def _resumen_acciones(respuesta: RespuestaAgente) -> str:
-    """Acciones reales del turno, según el sistema. Es la fuente de verdad, no el texto del modelo."""
-    lineas = []
-    for a in respuesta.acciones:
-        if not a.modifica and a.estado == "ejecutada":
-            continue  # las consultas exitosas no cambian nada: no hace falta listarlas
-        linea = f"  {ICONOS[a.estado]} {a.nombre} {a.estado}"
-        if a.detalle:
-            linea += f": {a.detalle}"
-        lineas.append(linea)
-    return "\n".join(["Acciones registradas:", *lineas]) if lineas else ""
+def _action_summary(response: AgentResponse) -> str:
+    """The turn's real actions, according to the system. This is the source of truth, not the model's text."""
+    lines = []
+    for a in response.actions:
+        if not a.modifies and a.status == "executed":
+            continue  # successful lookups change nothing: no need to list them
+        line = f"  {STATUS_LABELS[a.status]}: {a.name}"
+        if a.detail:
+            line += f" ({a.detail})"
+        lines.append(line)
+    return "\n".join(["Acciones registradas:", *lines]) if lines else ""
 
 
 def main() -> None:
-    proveedor = crear_proveedor()
-    print(f"Agente de soporte ({proveedor.nombre}: {proveedor.modelo}). Escribe una instrucción (o 'salir').")
+    provider = create_provider()
+    print(f"Agente de soporte ({provider.name}: {provider.model}). Escribe una instrucción (o 'salir').")
     with SessionLocal() as db:
-        agente = Agente(db, proveedor)
+        agent = Agent(db, provider)
         while True:
             try:
-                texto = input("\n> ").strip()
+                text = input("\n> ").strip()
             except (EOFError, KeyboardInterrupt):
                 break
-            if texto.lower() in {"salir", "exit", "quit"}:
+            if text.lower() in {"salir", "exit", "quit"}:
                 break
-            if not texto:
+            if not text:
                 continue
             try:
-                respuesta = agente.enviar(texto)
-                while respuesta.esperando_confirmacion:
-                    if respuesta.texto:
-                        print(f"\n{respuesta.texto}")
-                    respuesta = agente.resolver(_confirmar(respuesta))
-            except ErrorProveedor as exc:
+                response = agent.send(text)
+                while response.awaiting_confirmation:
+                    if response.text:
+                        print(f"\n{response.text}")
+                    response = agent.resolve(_confirm(response))
+            except ProviderError as exc:
                 print(f"\n❌ {exc}")
                 continue
-            print(f"\n{respuesta.texto}")
-            if resumen := _resumen_acciones(respuesta):
-                print(f"\n{resumen}")
+            print(f"\n{response.text}")
+            if summary := _action_summary(response):
+                print(f"\n{summary}")
 
 
 if __name__ == "__main__":

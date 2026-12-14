@@ -6,20 +6,20 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agent.ejecutor import ejecutar
-from app.agent.tools import TOOLS, definiciones
+from app.agent.executor import execute
+from app.agent.tools import TOOLS, definitions
 from app.db.models import (
-    CategoriaTicket,
-    Cliente,
-    Comentario,
-    EstadoPedido,
-    EstadoReembolso,
-    ItemPedido,
-    Pedido,
-    Producto,
-    Reembolso,
+    Comment,
+    Customer,
+    Order,
+    OrderItem,
+    OrderStatus,
+    Product,
+    Refund,
+    RefundStatus,
     Ticket,
-    ahora,
+    TicketCategory,
+    now,
 )
 from scripts.seed import seed
 
@@ -30,164 +30,159 @@ def db(session: Session) -> Session:
     return session
 
 
-def _pedido(db: Session, estado: EstadoPedido, total: str = "100000.00") -> Pedido:
-    """Pedido propio con fechas de hoy, para no depender de las del seed."""
-    producto = db.scalars(select(Producto).where(Producto.stock >= 2)).first()
-    assert producto is not None
-    entregado = estado in (EstadoPedido.ENTREGADO, EstadoPedido.DEVUELTO)
-    pedido = Pedido(cliente_id=1, estado=estado, total=Decimal(total), direccion_envio="Calle 1",
-                    entregado_en=ahora() if entregado else None)
-    pedido.items.append(ItemPedido(producto_id=producto.id, cantidad=2, precio_unitario=producto.precio))
-    db.add(pedido)
+def _order(db: Session, status: OrderStatus, total: str = "100000.00") -> Order:
+    """An order of our own with today's dates, so it doesn't depend on the seed's."""
+    product = db.scalars(select(Product).where(Product.stock >= 2)).first()
+    assert product is not None
+    delivered = status in (OrderStatus.DELIVERED, OrderStatus.RETURNED)
+    order = Order(customer_id=1, status=status, total=Decimal(total), shipping_address="Calle 1",
+                  delivered_at=now() if delivered else None)
+    order.items.append(OrderItem(product_id=product.id, quantity=2, unit_price=product.price))
+    db.add(order)
     db.commit()
-    return pedido
+    return order
 
 
-# ---------------------------------------------------------------- definiciones
+def _ticket_with_refund(db: Session) -> tuple[Ticket, Refund]:
+    order = _order(db, OrderStatus.DELIVERED)
+    ticket = Ticket(customer_id=1, order_id=order.id, subject="x", description="y", category=TicketCategory.REFUND)
+    db.add(ticket)
+    db.commit()
+    refund = Refund(order_id=order.id, ticket_id=ticket.id, amount=Decimal("10.00"), reason="x")
+    db.add(refund)
+    db.commit()
+    return ticket, refund
 
 
-def test_definiciones_validas_para_la_api() -> None:
-    defs = definiciones()
+# ---------------------------------------------------------------- definitions
+
+
+def test_definitions_are_valid_for_the_api() -> None:
+    defs = definitions()
     assert len({d["name"] for d in defs}) == len(defs) == len(TOOLS)
     for d in defs:
         assert set(d) == {"name", "description", "input_schema"}
-        assert len(d["description"]) > 40, f"{d['name']}: la descripción debe decir cuándo usarla"
+        assert len(d["description"]) > 40, f"{d['name']}: the description must say when to use it"
         schema = d["input_schema"]
         assert schema["type"] == "object"
         assert schema["additionalProperties"] is False
         assert "title" not in json.dumps(schema)
-        assert "$ref" not in json.dumps(schema)  # autocontenido para modelos locales
+        assert "$ref" not in json.dumps(schema)  # self-contained for local models
 
 
-def test_montos_viajan_como_string() -> None:
-    schema = next(d for d in definiciones() if d["name"] == "solicitar_reembolso")["input_schema"]
-    assert schema["properties"]["monto"]["type"] == "string"
+def test_amounts_travel_as_strings() -> None:
+    schema = next(d for d in definitions() if d["name"] == "request_refund")["input_schema"]
+    assert schema["properties"]["amount"]["type"] == "string"
 
 
-# ---------------------------------------------------------------- validación de entrada
+# ---------------------------------------------------------------- input validation
 
 
-def test_tool_inexistente(db: Session) -> None:
-    r = ejecutar(db, "borrar_todo", {})
+def test_unknown_tool(db: Session) -> None:
+    r = execute(db, "delete_everything", {})
     assert not r.ok
-    assert "no existe" in (r.error or "")
+    assert "does not exist" in (r.error or "")
 
 
-@pytest.mark.parametrize(("entrada", "fragmento"), [
-    ({"pedido_id": 1, "monto": "abc", "motivo": "x"}, "monto"),
-    ({"pedido_id": 1, "monto": "10.999", "motivo": "x"}, "monto"),
-    ({"pedido_id": 1, "monto": "10.00"}, "motivo"),
-    ({"pedido_id": 1, "monto": "10.00", "motivo": "x", "inventado": 1}, "inventado"),
+@pytest.mark.parametrize(("tool_input", "fragment"), [
+    ({"order_id": 1, "amount": "abc", "reason": "x"}, "amount"),
+    ({"order_id": 1, "amount": "10.999", "reason": "x"}, "amount"),
+    ({"order_id": 1, "amount": "10.00"}, "reason"),
+    ({"order_id": 1, "amount": "10.00", "reason": "x", "made_up": 1}, "made_up"),
 ])
-def test_entrada_invalida_no_ejecuta(db: Session, entrada: dict[str, Any], fragmento: str) -> None:
-    antes = db.scalar(select(Reembolso.id).order_by(Reembolso.id.desc()))
-    r = ejecutar(db, "solicitar_reembolso", entrada)
+def test_invalid_input_does_not_run(db: Session, tool_input: dict[str, Any], fragment: str) -> None:
+    before = db.scalar(select(Refund.id).order_by(Refund.id.desc()))
+    r = execute(db, "request_refund", tool_input)
     assert not r.ok
-    assert fragmento in (r.error or "")
-    assert db.scalar(select(Reembolso.id).order_by(Reembolso.id.desc())) == antes
+    assert fragment in (r.error or "")
+    assert db.scalar(select(Refund.id).order_by(Refund.id.desc())) == before
 
 
-def test_buscar_cliente_requiere_un_criterio(db: Session) -> None:
-    assert not ejecutar(db, "buscar_cliente", {}).ok
-    cliente = db.get(Cliente, 1)
-    assert cliente is not None
-    r = ejecutar(db, "buscar_cliente", {"nombre": cliente.nombre.split()[0].lower()})
+def test_find_customer_requires_a_criterion(db: Session) -> None:
+    assert not execute(db, "find_customer", {}).ok
+    customer = db.get(Customer, 1)
+    assert customer is not None
+    r = execute(db, "find_customer", {"name": customer.name.split()[0].lower()})
     assert r.ok
-    assert cliente.id in [c["id"] for c in r.datos]
+    assert customer.id in [c["id"] for c in r.data]
 
 
-# ---------------------------------------------------------------- confirmación
+# ---------------------------------------------------------------- confirmation
 
 
-def test_accion_destructiva_sin_confirmar_no_se_ejecuta(db: Session) -> None:
-    pedido = _pedido(db, EstadoPedido.PAGADO)
-    r = ejecutar(db, "cancelar_pedido", {"pedido_id": pedido.id, "motivo": "Se arrepintió"})
-    assert r.pendiente_confirmacion
-    assert "pendiente_confirmacion" in r.a_contenido()
-    db.refresh(pedido)
-    assert pedido.estado == EstadoPedido.PAGADO
+def test_unconfirmed_destructive_action_does_not_run(db: Session) -> None:
+    order = _order(db, OrderStatus.PAID)
+    r = execute(db, "cancel_order", {"order_id": order.id, "reason": "Se arrepintió"})
+    assert r.pending_confirmation
+    assert "pending_confirmation" in r.to_content()
+    db.refresh(order)
+    assert order.status == OrderStatus.PAID
 
 
-def test_accion_destructiva_confirmada(db: Session) -> None:
-    pedido = _pedido(db, EstadoPedido.PAGADO)
-    stock_antes = pedido.items[0].producto.stock
-    r = ejecutar(db, "cancelar_pedido", {"pedido_id": pedido.id, "motivo": "Se arrepintió"}, confirmado=True)
+def test_confirmed_destructive_action(db: Session) -> None:
+    order = _order(db, OrderStatus.PAID)
+    stock_before = order.items[0].product.stock
+    r = execute(db, "cancel_order", {"order_id": order.id, "reason": "Se arrepintió"}, confirmed=True)
     assert r.ok
-    assert r.datos["estado"] == "cancelado"
-    assert pedido.items[0].producto.stock == stock_antes + 2
+    assert r.data["status"] == "cancelled"
+    assert order.items[0].product.stock == stock_before + 2
 
 
-def test_confirmacion_de_reembolso_depende_del_monto(db: Session) -> None:
-    pedido = _pedido(db, EstadoPedido.ENTREGADO, total="900000.00")
-    pequeno = ejecutar(db, "solicitar_reembolso", {"pedido_id": pedido.id, "monto": "50000.00", "motivo": "x"})
-    assert pequeno.ok
-    assert pequeno.datos["monto"] == "50000.00"
+def test_refund_confirmation_depends_on_the_amount(db: Session) -> None:
+    order = _order(db, OrderStatus.DELIVERED, total="900000.00")
+    small = execute(db, "request_refund", {"order_id": order.id, "amount": "50000.00", "reason": "x"})
+    assert small.ok
+    assert small.data["amount"] == "50000.00"
 
-    grande = {"pedido_id": pedido.id, "monto": "600000.00", "motivo": "x"}
-    assert ejecutar(db, "solicitar_reembolso", grande).pendiente_confirmacion
-    assert ejecutar(db, "solicitar_reembolso", grande, confirmado=True).ok
-
-
-# ---------------------------------------------------------------- reglas a través de las tools
+    large = {"order_id": order.id, "amount": "600000.00", "reason": "x"}
+    assert execute(db, "request_refund", large).pending_confirmation
+    assert execute(db, "request_refund", large, confirmed=True).ok
 
 
-def test_error_de_regla_vuelve_como_mensaje(db: Session) -> None:
-    pedido = _pedido(db, EstadoPedido.PAGADO)
-    r = ejecutar(db, "solicitar_reembolso", {"pedido_id": pedido.id, "monto": "10.00", "motivo": "x"})
+# ---------------------------------------------------------------- rules through the tools
+
+
+def test_rule_error_comes_back_as_a_message(db: Session) -> None:
+    order = _order(db, OrderStatus.PAID)
+    r = execute(db, "request_refund", {"order_id": order.id, "amount": "10.00", "reason": "x"})
     assert not r.ok
-    assert "entregados" in json.loads(r.a_contenido())["error"]
-    # La sesión sigue usable después del error.
-    assert ejecutar(db, "consultar_pedido", {"pedido_id": pedido.id}).ok
+    assert "delivered" in json.loads(r.to_content())["error"]
+    # The session is still usable after the error.
+    assert execute(db, "get_order", {"order_id": order.id}).ok
 
 
-def test_no_cierra_ticket_con_reembolso_pendiente_ni_deja_comentario(db: Session) -> None:
-    pedido = _pedido(db, EstadoPedido.ENTREGADO)
-    ticket = Ticket(cliente_id=1, pedido_id=pedido.id, asunto="x", descripcion="y",
-                    categoria=CategoriaTicket.REEMBOLSO)
-    db.add(ticket)
-    db.commit()
-    db.add(Reembolso(pedido_id=pedido.id, ticket_id=ticket.id, monto=Decimal("10.00"), motivo="x"))
-    db.commit()
-
-    r = ejecutar(db, "cerrar_ticket", {"ticket_id": ticket.id, "resolucion": "Listo"}, confirmado=True)
+def test_does_not_close_ticket_with_pending_refund_nor_comment(db: Session) -> None:
+    ticket, _ = _ticket_with_refund(db)
+    r = execute(db, "close_ticket", {"ticket_id": ticket.id, "resolution": "Listo"}, confirmed=True)
     assert not r.ok
-    assert db.scalars(select(Comentario).where(Comentario.ticket_id == ticket.id)).all() == []
+    assert db.scalars(select(Comment).where(Comment.ticket_id == ticket.id)).all() == []
 
 
-def test_rechazar_reembolso_comenta_en_el_ticket(db: Session) -> None:
-    pedido = _pedido(db, EstadoPedido.ENTREGADO)
-    ticket = Ticket(cliente_id=1, pedido_id=pedido.id, asunto="x", descripcion="y",
-                    categoria=CategoriaTicket.REEMBOLSO)
-    db.add(ticket)
-    db.commit()
-    reembolso = Reembolso(pedido_id=pedido.id, ticket_id=ticket.id, monto=Decimal("10.00"), motivo="x")
-    db.add(reembolso)
-    db.commit()
-
-    r = ejecutar(db, "rechazar_reembolso", {"reembolso_id": reembolso.id, "motivo": "Fuera de política"},
-                 confirmado=True)
+def test_rejecting_refund_comments_on_the_ticket(db: Session) -> None:
+    ticket, refund = _ticket_with_refund(db)
+    r = execute(db, "reject_refund", {"refund_id": refund.id, "reason": "Fuera de política"}, confirmed=True)
     assert r.ok
-    assert reembolso.estado == EstadoReembolso.RECHAZADO
-    assert "Fuera de política" in ticket.comentarios[-1].contenido
-    # Sin reembolsos pendientes, ahora sí se puede cerrar.
-    assert ejecutar(db, "cerrar_ticket", {"ticket_id": ticket.id, "resolucion": "Rechazado"}, confirmado=True).ok
+    assert refund.status == RefundStatus.REJECTED
+    assert "Fuera de política" in ticket.comments[-1].content
+    # With no pending refunds, it can be closed now.
+    assert execute(db, "close_ticket", {"ticket_id": ticket.id, "resolution": "Rechazado"}, confirmed=True).ok
 
 
-def test_consultar_pedido_informa_plazo_y_disponible(db: Session) -> None:
-    pedido = _pedido(db, EstadoPedido.ENTREGADO, total="300000.00")
-    ejecutar(db, "solicitar_reembolso", {"pedido_id": pedido.id, "monto": "100000.00", "motivo": "x"})
+def test_get_order_reports_deadline_and_available_amount(db: Session) -> None:
+    order = _order(db, OrderStatus.DELIVERED, total="300000.00")
+    execute(db, "request_refund", {"order_id": order.id, "amount": "100000.00", "reason": "x"})
 
-    r = ejecutar(db, "consultar_pedido", {"pedido_id": pedido.id})
+    r = execute(db, "get_order", {"order_id": order.id})
     assert r.ok
-    assert r.datos["disponible_para_reembolso"] == "200000.00"
-    assert r.datos["reembolsable_hasta"] is not None
-    assert r.datos["reembolsable_hoy"] is True
-    assert r.datos["items"][0]["producto"]
-    json.loads(r.a_contenido())  # serializable para el tool_result
+    assert r.data["available_for_refund"] == "200000.00"
+    assert r.data["refundable_until"] is not None
+    assert r.data["refundable_today"] is True
+    assert r.data["items"][0]["product"]
+    json.loads(r.to_content())  # serializable for the tool_result
 
 
-def test_actualizar_ticket_no_permite_cerrar(db: Session) -> None:
+def test_update_ticket_cannot_close(db: Session) -> None:
     ticket = db.scalars(select(Ticket)).first()
     assert ticket is not None
-    r = ejecutar(db, "actualizar_ticket", {"ticket_id": ticket.id, "estado": "cerrado"})
+    r = execute(db, "update_ticket", {"ticket_id": ticket.id, "status": "closed"})
     assert not r.ok

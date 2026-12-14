@@ -5,5 +5,5 @@ __pycache__/
 *.pyc
 *.db
 .pytest_cache/
-evals/resultados/
+evals/results/
 tests/

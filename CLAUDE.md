@@ -10,6 +10,7 @@ Repositorio: https://github.com/jonasflo211/ecommerce-support-agent
 - FastAPI + Uvicorn, SQLAlchemy 2.0, Pydantic v2, pytest
 - PostgreSQL en desarrollo (`docker compose up -d db`, driver psycopg 3); SQLite en memoria para los tests
 - Configuración por `.env` (ver `.env.example`)
+- Modelo del agente intercambiable (`AGENTE_PROVEEDOR`): Ollama local y gratis (por defecto, `qwen2.5:3b`) o Claude (API de pago)
 
 ## Estructura
 
@@ -21,7 +22,7 @@ Repositorio: https://github.com/jonasflo211/ecommerce-support-agent
 - `app/agent/`
 - `tests/`
 - `scripts/seed.py` (`uv run python -m scripts.seed`)
-- Chat con el agente: `uv run python -m app.agent.cli` (requiere `ant auth login` o `ANTHROPIC_API_KEY`)
+- Chat con el agente: `uv run python -m app.agent.cli` (con Ollama: `ollama serve` corriendo y el modelo descargado)
 - `docker-compose.yml`
 
 ## Reglas

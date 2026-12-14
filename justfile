@@ -43,3 +43,12 @@ up:
 # Stop the Docker services
 down:
     docker compose down
+
+# Chat with the agent inside the container
+docker-chat:
+    docker compose run --rm api python -m app.agent.cli
+
+# Start the Ollama container and download the model (e.g. just docker-ollama qwen2.5:7b)
+docker-ollama model="qwen2.5:3b":
+    docker compose --profile ollama up -d
+    docker compose exec ollama ollama pull {{model}}

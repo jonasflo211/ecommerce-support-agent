@@ -100,6 +100,11 @@ class ConsultarPedidoEntrada(_Entrada):
 
 def _detalle_pedido(db: Session, pedido: Pedido) -> dict[str, Any]:
     limite = reglas.fecha_limite_reembolso(pedido)
+    try:
+        reglas.validar_reembolsable(pedido)
+        reembolsable = True
+    except ErrorServicio:
+        reembolsable = False
     return {
         **_json(PedidoOut, pedido),
         "items": [
@@ -110,6 +115,8 @@ def _detalle_pedido(db: Session, pedido: Pedido) -> dict[str, Any]:
         "reembolsos": [_json(ReembolsoOut, r) for r in pedido.reembolsos],
         "disponible_para_reembolso": str(pedido.total - reembolsos.comprometido(db, pedido.id)),
         "reembolsable_hasta": limite.isoformat() if limite and pedido.estado in reglas.ESTADOS_REEMBOLSABLES else None,
+        # Calculado aquí con el reloj del servidor: el modelo no necesita saber la fecha de hoy.
+        "reembolsable_hoy": reembolsable,
     }
 
 
@@ -259,7 +266,7 @@ TOOLS: list[Tool] = [
     Tool(
         "consultar_pedido",
         "Devuelve el detalle de un pedido: estado, fechas, guía, productos, reembolsos existentes, monto aún "
-        "disponible para reembolsar y fecha límite de reembolso. Úsala antes de cancelar o reembolsar un pedido, "
+        "disponible para reembolsar, fecha límite de reembolso y si hoy todavía es reembolsable. Úsala antes de cancelar o reembolsar un pedido, "
         "y siempre que el usuario pregunte por el estado o contenido de un pedido.",
         ConsultarPedidoEntrada, consultar_pedido,
     ),

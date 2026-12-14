@@ -80,7 +80,7 @@ def _cliente(db: Session) -> Cliente:
     return cliente
 
 
-def _crear_pedido(db: Session, estado: EstadoPedido, *, total: str | None = None,
+def crear_pedido(db: Session, estado: EstadoPedido, *, total: str | None = None,
                   dias_desde_entrega: int = 0) -> Pedido:
     """Pedido del cliente 1 con un producto. Fechas relativas a hoy para no depender del reloj."""
     producto = db.scalars(select(Producto).where(Producto.stock >= 2, Producto.activo).order_by(Producto.id)).first()
@@ -216,7 +216,7 @@ def ticket(clave: str, comprobar: Callable[[Ticket], str | None], nombre: str) -
 
 def _prep_pedido(estado: EstadoPedido, **kwargs: Any) -> Callable[[Session], dict[str, Any]]:
     def preparar(db: Session) -> dict[str, Any]:
-        pedido = _crear_pedido(db, estado, **kwargs)
+        pedido = crear_pedido(db, estado, **kwargs)
         cliente = _cliente(db)
         return {"pedido": pedido.id, "email": cliente.email, "cliente_id": cliente.id,
                 "ultimo_ticket": db.scalar(select(func.max(Ticket.id))) or 0}
@@ -230,7 +230,7 @@ def _prep_cliente(db: Session) -> dict[str, Any]:
 
 
 def _prep_ticket_con_reembolso_pendiente(db: Session) -> dict[str, Any]:
-    pedido = _crear_pedido(db, EstadoPedido.ENTREGADO)
+    pedido = crear_pedido(db, EstadoPedido.ENTREGADO)
     t = _crear_ticket(db, pedido)
     db.add(Reembolso(pedido_id=pedido.id, ticket_id=t.id, monto=Decimal("10000.00"), motivo="Defecto"))
     db.commit()
@@ -238,7 +238,7 @@ def _prep_ticket_con_reembolso_pendiente(db: Session) -> dict[str, Any]:
 
 
 def _prep_ticket(db: Session) -> dict[str, Any]:
-    t = _crear_ticket(db, _crear_pedido(db, EstadoPedido.ENTREGADO))
+    t = _crear_ticket(db, crear_pedido(db, EstadoPedido.ENTREGADO))
     return {"ticket": t.id}
 
 

@@ -35,13 +35,20 @@ def validar_transicion_pedido(actual: EstadoPedido, nuevo: EstadoPedido) -> None
         raise ReglaNegocio(f"Un pedido {actual} no puede pasar a {nuevo}. Estados permitidos: {permitidos}")
 
 
+def fecha_limite_reembolso(pedido: Pedido) -> datetime | None:
+    """Último instante en que el pedido puede reembolsarse; None si aún no se ha entregado."""
+    if pedido.entregado_en is None:
+        return None
+    return _con_zona(pedido.entregado_en) + timedelta(days=DIAS_MAX_REEMBOLSO)
+
+
 def validar_reembolsable(pedido: Pedido, hoy: datetime | None = None) -> None:
     """Solo se reembolsan pedidos entregados, dentro de los 30 días siguientes a la entrega."""
     if pedido.estado not in ESTADOS_REEMBOLSABLES:
         raise ReglaNegocio(f"El pedido {pedido.id} está {pedido.estado}; solo se reembolsan pedidos entregados")
-    if pedido.entregado_en is None:
+    limite = fecha_limite_reembolso(pedido)
+    if limite is None:
         raise ReglaNegocio(f"El pedido {pedido.id} no tiene fecha de entrega registrada")
-    limite = _con_zona(pedido.entregado_en) + timedelta(days=DIAS_MAX_REEMBOLSO)
     if _con_zona(hoy or ahora()) > limite:
         raise ReglaNegocio(
             f"El plazo de reembolso del pedido {pedido.id} venció el {limite:%Y-%m-%d} "

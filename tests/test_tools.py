@@ -180,6 +180,7 @@ def test_consultar_pedido_informa_plazo_y_disponible(db: Session) -> None:
     assert r.ok
     assert r.datos["disponible_para_reembolso"] == "200000.00"
     assert r.datos["reembolsable_hasta"] is not None
+    assert r.datos["reembolsable_hoy"] is True
     assert r.datos["items"][0]["producto"]
     json.loads(r.a_contenido())  # serializable para el tool_result
 

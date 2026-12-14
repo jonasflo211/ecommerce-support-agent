@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from decimal import Decimal
 
 import pytest
@@ -21,22 +21,7 @@ from app.db.models import (
     Reembolso,
     Ticket,
 )
-from app.db.session import crear_engine
 from scripts.seed import seed
-
-
-@pytest.fixture
-def engine() -> Iterator[Engine]:
-    eng = crear_engine("sqlite:///:memory:")
-    Base.metadata.create_all(eng)
-    yield eng
-    eng.dispose()
-
-
-@pytest.fixture
-def session(engine: Engine) -> Iterator[Session]:
-    with Session(engine) as s:
-        yield s
 
 
 def _pedido(cliente: Cliente | None = None) -> Pedido:

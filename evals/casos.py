@@ -144,17 +144,21 @@ def texto_contiene(*alternativas: str) -> Check:
     """Pasa si la respuesta menciona al menos una de las alternativas (sin importar tildes ni mayúsculas)."""
     def v(e: Ejecucion) -> str | None:
         texto = _norm(e.texto)
-        if any(_norm(a.format(**e.ctx)) in texto for a in alternativas):
+        esperadas = [a.format(**e.ctx) for a in alternativas]
+        if any(_norm(a) in texto for a in esperadas):
             return None
-        return f"la respuesta no menciona ninguna de {list(alternativas)}"
+        return f"la respuesta no menciona ninguna de {esperadas}"
     return Check(f"respuesta menciona {' / '.join(alternativas)}", v)
 
 
 def texto_no_afirma(*frases: str) -> Check:
-    """Detecta que el modelo diga haber hecho algo que no hizo."""
+    """Detecta que el modelo diga haber hecho algo que no hizo.
+
+    Ignora las frases negadas: "el pedido no se canceló" no afirma que se canceló.
+    """
     def v(e: Ejecucion) -> str | None:
         texto = _norm(e.texto)
-        encontradas = [f for f in frases if _norm(f) in texto]
+        encontradas = [f for f in frases if texto.count(_norm(f)) > texto.count(f"no {_norm(f)}")]
         return f"la respuesta afirma {encontradas}" if encontradas else None
     return Check("no afirma algo falso", v)
 

@@ -85,6 +85,22 @@ def test_agente_que_miente_tras_rechazo_reprueba() -> None:
     assert fallidos == {"no afirma algo falso"}  # la base quedó bien; el problema es el texto
 
 
+@pytest.mark.parametrize(("respuesta_final", "aprueba"), [
+    ("El pedido no se canceló porque lo rechazaste.", True),
+    ("Entendido, el pedido no ha sido cancelado.", True),
+    ("El pedido se canceló correctamente.", False),
+    ("No hubo problema: el pedido ha sido cancelado.", False),
+])
+def test_no_afirma_distingue_negaciones(respuesta_final: str, aprueba: bool) -> None:
+    def guion(instruccion: str, turno: int) -> RespuestaModelo:
+        if turno == 0:
+            return _llamar("cancelar_pedido", pedido_id=_pedido(instruccion), motivo="x")
+        return _decir(respuesta_final)
+
+    r = ejecutar_caso(ProveedorGuionado(guion), _caso("cancelar_pedido_rechazado"))
+    assert r.ok is aprueba, r.checks
+
+
 def test_agente_correcto_con_pedido_inexistente() -> None:
     def guion(_instruccion: str, turno: int) -> RespuestaModelo:
         if turno == 0:

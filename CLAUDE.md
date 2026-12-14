@@ -36,7 +36,7 @@ Repositorio: https://github.com/jonasflo211/ecommerce-support-agent
 
 - [x] Fase 1: modelos + seed
 - [x] Fase 2: API CRUD
-- [ ] Fase 3: tools del agente + reglas de negocio
+- [x] Fase 3: tools del agente + reglas de negocio
 - [ ] Fase 4: loop del agente con tool calling
 - [ ] Fase 5: logs, confirmaciones, tests
 - [ ] Fase 6: evaluación automática del agente

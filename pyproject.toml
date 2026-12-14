@@ -1,7 +1,7 @@
 [project]
-name = "agente-soporte"
+name = "ecommerce-support-agent"
 version = "0.1.0"
-description = "Agente autónomo de soporte técnico con FastAPI, SQLAlchemy y tool calling"
+description = "AI support agent for an online store: tool calling over a database with business rules, human-in-the-loop confirmations, audit log and automated evaluation"
 readme = "README.md"
 authors = [
     { name = "jflorez9", email = "js.florezd@uniandes.edu.co" }

@@ -37,6 +37,20 @@ def _errores_legibles(exc: ValidationError) -> str:
     return "Parámetros inválidos. " + "; ".join(partes)
 
 
+def requiere_confirmacion(nombre: str, entrada: dict[str, Any]) -> bool:
+    """True si la tool existe, su entrada es válida y la acción necesita confirmación humana.
+
+    Con entrada inválida devuelve False: ejecutar() la rechazará sin tocar nada y el modelo verá el error.
+    """
+    tool = TOOLS_POR_NOMBRE.get(nombre)
+    if tool is None:
+        return False
+    try:
+        return tool.requiere_confirmacion(tool.entrada.model_validate(entrada))
+    except ValidationError:
+        return False
+
+
 def ejecutar(db: Session, nombre: str, entrada: dict[str, Any], *, confirmado: bool = False) -> ResultadoTool:
     tool = TOOLS_POR_NOMBRE.get(nombre)
     if tool is None:

@@ -3,3 +3,6 @@
 __pycache__/
 *.db
 .pytest_cache/
+
+# Resultados de evaluaciones del agente
+evals/resultados/

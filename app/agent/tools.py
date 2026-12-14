@@ -60,16 +60,24 @@ class Tool:
 
 
 def _schema(modelo: type[BaseModel]) -> dict[str, Any]:
-    """JSON Schema del modelo sin los "title" que agrega Pydantic: solo gastan tokens."""
+    """JSON Schema del modelo, autocontenido y compacto.
+
+    Quita los "title" que agrega Pydantic (solo gastan tokens) y reemplaza cada $ref por su definición:
+    los modelos locales pequeños se equivocan con referencias.
+    """
+    schema = modelo.model_json_schema()
+    definiciones_ = schema.pop("$defs", {})
 
     def limpiar(nodo: Any) -> Any:
         if isinstance(nodo, dict):
+            if "$ref" in nodo:
+                return limpiar(definiciones_[nodo["$ref"].rsplit("/", 1)[-1]])
             return {k: limpiar(v) for k, v in nodo.items() if k != "title"}
         if isinstance(nodo, list):
             return [limpiar(v) for v in nodo]
         return nodo
 
-    return limpiar(modelo.model_json_schema())
+    return limpiar(schema)
 
 
 def _json(modelo: type[BaseModel], obj: Any) -> dict[str, Any]:
